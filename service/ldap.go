@@ -120,6 +120,9 @@ func (ls *LdapService) connectAndBindAdmin(cfg *config.Ldap) (*ldap.Conn, error)
 func (ls *LdapService) verifyCredentials(cfg *config.Ldap, username, password string) error {
 	ldapConn, err := ls.connectAndBind(cfg, username, password)
 	if err != nil {
+		// 连接失败与密码错误统一归并为密码不匹配(避免向外部泄露细节),
+		// 但记录底层错误便于区分 LDAP 故障与爆破
+		Logger.Warnf("ldap verify credentials failed for user %s: %v", username, err)
 		return ErrLdapPasswordNotMatch
 	}
 	defer ldapConn.Close()
@@ -396,8 +399,9 @@ func (ls *LdapService) userResultToLdapUser(cfg *config.Ldap, entry *ldap.Entry)
 }
 
 // filterField helps build simple attribute filters, e.g. (uid=username).
+// value 来自用户输入(登录用户名/邮箱), 必须转义防止 LDAP 过滤器注入
 func (ls *LdapService) filterField(field, value string) string {
-	return fmt.Sprintf("(%s=%s)", field, value)
+	return fmt.Sprintf("(%s=%s)", field, ldap.EscapeFilter(value))
 }
 
 // fieldUsername returns the configured username attribute or "uid" if not set.

@@ -1,6 +1,10 @@
 package model
 
-import "github.com/lejianwen/rustdesk-api/v2/model/custom_types"
+import (
+	"encoding/json"
+
+	"github.com/lejianwen/rustdesk-api/v2/model/custom_types"
+)
 
 // final String id;
 // String hash; // personal ab hash password
@@ -35,9 +39,34 @@ type AddressBook struct {
 	Online           bool                   `json:"online" gorm:"default:0;not null;"`
 	LoginName        string                 `json:"loginName" gorm:"default:'';not null;"`
 	SameServer       bool                   `json:"sameServer" gorm:"default:0;not null;"`
+	Note             string                 `json:"note" gorm:"default:'';not null;"`
 	CollectionId     uint                   `json:"collection_id" gorm:"default:0;not null;index"`
 	Collection       *AddressBookCollection `json:"collection,omitempty"`
 	TimeModel
+}
+
+// MarshalJSON 在默认序列化基础上追加 rustdesk 客户端读取的 same_server 别名
+// (peer_model.dart Peer.fromJson 读 same_server, admin 前端读 sameServer)。
+func (ab AddressBook) MarshalJSON() ([]byte, error) {
+	type addressBookAlias AddressBook
+	b, err := json.Marshal(addressBookAlias(ab))
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]json.RawMessage{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if ab.SameServer {
+		m["same_server"] = json.RawMessage("true")
+	} else {
+		m["same_server"] = json.RawMessage("false")
+	}
+	// 还原 collection 的 omitempty 行为
+	if ab.Collection == nil {
+		delete(m, "collection")
+	}
+	return json.Marshal(m)
 }
 
 type AddressBookList struct {

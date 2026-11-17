@@ -53,9 +53,12 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 // @Router /shared-peer [post]
 func (i *WebClient) SharedPeer(c *gin.Context) {
 	j := &gin.H{}
-	c.ShouldBindJSON(j)
-	t := (*j)["share_token"].(string)
-	if t == "" {
+	if err := c.ShouldBindJSON(j); err != nil || j == nil {
+		response.Fail(c, 101, "share_token is required")
+		return
+	}
+	t, ok := (*j)["share_token"].(string)
+	if !ok || t == "" {
 		response.Fail(c, 101, "share_token is required")
 		return
 	}
@@ -77,6 +80,12 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 	if ab.RowId == 0 {
 		response.Fail(c, 101, "peer not found")
 		return
+	}
+	// 一次性分享: 首次成功读取后立即删除, 保证"仅可使用一次"的语义
+	if sr.PasswordType == "once" {
+		if err := service.AllService.ShareRecordService.Delete(sr); err != nil {
+			global.Logger.Warn("delete once share record failed: " + err.Error())
+		}
 	}
 	pp := &api.WebClientPeerPayload{}
 	pp.FromShareRecord(sr)

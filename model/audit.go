@@ -8,6 +8,7 @@ const (
 type AuditConn struct {
 	IdModel
 	Action    string `json:"action" gorm:"default:'';not null;"`
+	Guid      string `json:"guid" gorm:"default:'';not null;index;"`
 	ConnId    int64  `json:"conn_id" gorm:"default:0;not null;index"`
 	PeerId    string `json:"peer_id" gorm:"default:'';not null;index"`
 	FromPeer  string `json:"from_peer" gorm:"default:'';not null;"`
@@ -16,6 +17,9 @@ type AuditConn struct {
 	SessionId string `json:"session_id" gorm:"default:'';not null;"`
 	Type      int    `json:"type" gorm:"default:0;not null;"`
 	Uuid      string `json:"uuid" gorm:"default:'';not null;"`
+	Nonce     string `json:"nonce" gorm:"default:'';not null;index;"`
+	Note      string `json:"note" gorm:"default:'';not null;"`
+	ConnAuditRef string `json:"conn_audit_ref" gorm:"default:'';not null;"`
 	CloseTime int64  `json:"close_time" gorm:"default:0;not null;"`
 	TimeModel
 }
@@ -34,6 +38,7 @@ type AuditFile struct {
 	PeerId   string `json:"peer_id" gorm:"default:'';not null;index"`
 	Type     int    `json:"type" gorm:"default:0;not null;"`
 	Uuid     string `json:"uuid" gorm:"default:'';not null;"`
+	Nonce    string `json:"nonce" gorm:"default:'';not null;index;"`
 	Ip       string `json:"ip" gorm:"default:'';not null;"`
 	Num      int    `json:"num" gorm:"default:0;not null;"`
 	FromName string `json:"from_name" gorm:"default:'';not null;"`
@@ -42,5 +47,23 @@ type AuditFile struct {
 
 type AuditFileList struct {
 	AuditFiles []*AuditFile `json:"list"`
+	Pagination
+}
+
+// AuditAlarm rustdesk 1.5.x 新增的告警审计(connection.rs post_alarm_audit)
+type AuditAlarm struct {
+	IdModel
+	PeerId       string `json:"peer_id" gorm:"default:'';not null;index"`
+	Uuid         string `json:"uuid" gorm:"default:'';not null;"`
+	Typ          int    `json:"typ" gorm:"default:0;not null;"`
+	Info         string `json:"info" gorm:"default:'';not null;"`
+	ConnId       int64  `json:"conn_id" gorm:"default:0;not null;index"`
+	Nonce        string `json:"nonce" gorm:"default:'';not null;index;"`
+	ConnAuditRef string `json:"conn_audit_ref" gorm:"default:'';not null;"`
+	TimeModel
+}
+
+type AuditAlarmList struct {
+	AuditAlarms []*AuditAlarm `json:"list"`
 	Pagination
 }

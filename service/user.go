@@ -57,6 +57,8 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 	u := &model.User{}
 	DB.Where("username = ?", username).First(u)
 	if u.Id == 0 {
+		// 用户不存在时也执行一次 bcrypt 比较, 拉平时序, 防止通过响应时间枚举用户名
+		utils.DummyVerifyPassword(password)
 		return u
 	}
 	ok, newHash, err := utils.VerifyPassword(u.Password, password)
@@ -90,7 +92,8 @@ func (us *UserService) GenerateToken(u *model.User) string {
 	if len(Jwt.Key) > 0 {
 		return Jwt.GenerateToken(u.Id)
 	}
-	return utils.Md5(u.Username + time.Now().String())
+	// 兜底使用 crypto/rand 随机串, 不再用可预测的 MD5(用户名+时间)
+	return utils.RandomString(48)
 }
 
 // Login 登录
@@ -104,7 +107,7 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserTok
 		ExpiredAt:  us.UserTokenExpireTimestamp(),
 	}
 	DB.Create(ut)
-	llog.UserTokenId = ut.UserId
+	llog.UserTokenId = ut.Id
 	DB.Create(llog)
 	if llog.Uuid != "" {
 		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id)
@@ -293,7 +296,7 @@ func (us *UserService) UpdatePassword(u *model.User, password string) error {
 
 // IsAdmin 是否管理员
 func (us *UserService) IsAdmin(u *model.User) bool {
-	return u != nil && *u.IsAdmin
+	return u != nil && u.IsAdmin != nil && *u.IsAdmin
 }
 
 // RouteNames
@@ -331,8 +334,9 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	}
 	//check if this email has been registered
 	email := oauthUser.Email
-	// only email is not empty
-	if email != "" {
+	// only email is not empty and verified by the oauth provider
+	// 未验证的邮箱不允许按邮箱关联本地账号, 防止攻击者在 IdP 填写受害者邮箱实现账号接管
+	if email != "" && oauthUser.VerifiedEmail {
 		email = strings.ToLower(email)
 		// update email to oauthUser, in case it contain upper case
 		oauthUser.Email = email
@@ -427,12 +431,14 @@ func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
 
 // Register 注册, 如果用户名已存在则返回nil
 func (us *UserService) Register(username string, email string, password string, status model.StatusCode) *model.User {
+	isAdmin := false
 	u := &model.User{
 		Username: username,
 		Email:    email,
 		Password: password,
 		GroupId:  1,
 		Status:   status,
+		IsAdmin:  &isAdmin, // 自注册用户显式为普通用户, 避免依赖数据库默认值回填
 	}
 	err := us.Create(u)
 	if err != nil {
@@ -491,7 +497,7 @@ func (us *UserService) UserTokenExpireTimestamp() int64 {
 	exp := Config.App.TokenExpire
 	if exp == 0 {
 		//默认七天
-		exp = 604800
+		exp = 604800 * time.Second
 	}
 	return time.Now().Add(exp).Unix()
 }

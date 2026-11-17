@@ -171,7 +171,14 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	t := f
+	// 白名单重建更新对象, 防止请求体覆盖 user_id/时间戳等字段(mass assignment)
+	t := &model.AddressBookCollectionRule{}
+	t.Id = f.Id
+	t.UserId = u.Id
+	t.CollectionId = f.CollectionId
+	t.Rule = f.Rule
+	t.Type = f.Type
+	t.ToId = f.ToId
 	msg, res := abcr.CheckForm(u, t)
 	if !res {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))

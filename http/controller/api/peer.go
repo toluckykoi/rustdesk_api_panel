@@ -46,6 +46,10 @@ func (p *Peer) SysInfo(c *gin.Context) {
 		}
 		fpe.RowId = pe.RowId
 		fpe.UserId = pe.UserId
+		// 设备已存在时不允许通过未认证接口改绑 uuid, 防止伪造 sysinfo 污染 uuid->user 登录绑定链
+		if pe.Uuid != "" {
+			fpe.Uuid = pe.Uuid
+		}
 		err = service.AllService.PeerService.Update(fpe)
 		if err != nil {
 			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())

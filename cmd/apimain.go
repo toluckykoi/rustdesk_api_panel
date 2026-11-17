@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-redis/redis/v8"
@@ -23,7 +25,28 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const DatabaseVersion = 265
+const DatabaseVersion = 266
+
+// jwtKeyFile 自动生成的 jwt key 持久化位置, 与 sqlite 数据库同目录
+const jwtKeyFile = "./data/jwt.key"
+
+// loadOrCreateJwtKey 读取或生成 64 位十六进制随机密钥(crypto/rand)
+func loadOrCreateJwtKey() string {
+	if b, err := os.ReadFile(jwtKeyFile); err == nil {
+		if key := strings.TrimSpace(string(b)); key != "" {
+			return key
+		}
+	}
+	key := utils.RandomString(64)
+	if err := os.MkdirAll(filepath.Dir(jwtKeyFile), 0700); err != nil {
+		global.Logger.Error("create data dir for jwt key failed: " + err.Error())
+		return key
+	}
+	if err := os.WriteFile(jwtKeyFile, []byte(key), 0600); err != nil {
+		global.Logger.Error("persist jwt key failed: " + err.Error())
+	}
+	return key
+}
 
 // @title 管理系统API
 // @version 1.0
@@ -196,6 +219,11 @@ func InitGlobal() {
 
 	//jwt
 	//fmt.Println(global.Config.Jwt.PrivateKey)
+	if global.Config.Jwt.Key == "" {
+		// jwt.key 为空时自动生成随机密钥并持久化, 避免降级为可预测的 token 生成算法
+		global.Config.Jwt.Key = loadOrCreateJwtKey()
+		global.Logger.Warn("jwt.key 未配置, 已自动生成随机密钥并保存到 " + jwtKeyFile)
+	}
 	global.Jwt = jwt.NewJwt(global.Config.Jwt.Key, global.Config.Jwt.ExpireDuration)
 	//locker
 	global.Lock = lock.NewLocal()
@@ -210,6 +238,9 @@ func InitGlobal() {
 		BanDuration:      30 * time.Minute,
 	})
 	global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
+	if global.Config.App.BanThreshold <= 0 {
+		global.Logger.Warn("app.ban-threshold 为 0, 登录封禁已禁用, 暴力破解防护被削弱, 建议设置为大于 0 的值")
+	}
 	DatabaseAutoUpdate()
 }
 
@@ -302,6 +333,7 @@ func Migrate(version uint) {
 		&model.ShareRecord{},
 		&model.AuditConn{},
 		&model.AuditFile{},
+		&model.AuditAlarm{},
 		&model.AddressBookCollection{},
 		&model.AddressBookCollectionRule{},
 		&model.ServerCmd{},

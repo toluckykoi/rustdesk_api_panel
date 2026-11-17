@@ -2,12 +2,15 @@ package admin
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/global"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/lib/upload"
 	"os"
-	"time"
 )
 
 type File struct {
@@ -63,10 +66,12 @@ func (f *File) Notify(c *gin.Context) {
 // @Security token
 func (f *File) Upload(c *gin.Context) {
 	file, _ := c.FormFile("file")
+	// 清洗文件名, 防止路径穿越(如 ../../)逃出上传目录
+	name := filepath.Base(strings.ReplaceAll(file.Filename, "\\", "/"))
 	timePath := time.Now().Format("20060102") + "/"
 	webPath := "/upload/" + timePath
 	path := global.Config.Gin.ResourcesPath + webPath
-	dst := path + file.Filename
+	dst := path + name
 	err := os.MkdirAll(path, os.ModePerm)
 	if err != nil {
 		return
@@ -78,6 +83,6 @@ func (f *File) Upload(c *gin.Context) {
 	}
 	// 返回文件web地址
 	response.Success(c, gin.H{
-		"url": webPath + file.Filename,
+		"url": webPath + name,
 	})
 }

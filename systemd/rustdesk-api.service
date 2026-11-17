@@ -6,13 +6,16 @@ Type=simple
 LimitNOFILE=1000000
 ExecStart=/usr/bin/rustdesk-api
 WorkingDirectory=/var/lib/rustdesk-api/
-User=
-Group=
+# 以专用系统用户运行(由 deb 包 postinst 创建并授权目录)
+# 若手动部署, 需自行创建用户并 chown 工作目录/日志目录, 否则可将两行留空
+User=rustdesk-api
+Group=rustdesk-api
 Restart=always
 StandardOutput=append:/var/log/rustdesk-api/rustdesk-api.log
 StandardError=append:/var/log/rustdesk-api/rustdesk-api.error
 # Restart service after 10 seconds if node service crashes
 RestartSec=10
+NoNewPrivileges=true
 
 [Install]
 WantedBy=multi-user.target

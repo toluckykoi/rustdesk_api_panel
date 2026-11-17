@@ -112,7 +112,11 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.AddressBookService.UpdateCollection(f)
+	// 白名单重建更新对象, 防止请求体覆盖 user_id/时间戳等字段(mass assignment)
+	up := &model.AddressBookCollection{}
+	up.Id = ex.Id
+	up.Name = f.Name
+	err := service.AllService.AddressBookService.UpdateCollection(up)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

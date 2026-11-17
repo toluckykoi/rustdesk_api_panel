@@ -310,15 +310,36 @@ func (ct *User) Register(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "RegisterClosed"))
 		return
 	}
+	// 注册接口未认证, 接入登录限流器: 失败记账 + 阈值后强制验证码, 防止批量建号
+	loginLimiter := global.LoginLimiter
+	clientIp := c.ClientIP()
 	f := &admin.RegisterForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
 		response.Fail(c, 101, errList[0])
 		return
+	}
+	if f.Password != f.ConfirmPassword {
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+": confirm_password mismatch")
+		return
+	}
+	banned, needCaptcha := loginLimiter.LoginSecurityStatus(clientIp, f.Username)
+	if banned {
+		response.Fail(c, 101, response.TranslateMsg(c, "LoginBanned"))
+		return
+	}
+	if needCaptcha {
+		if f.CaptchaId == "" || f.Captcha == "" || !loginLimiter.VerifyCaptcha(f.CaptchaId, f.Captcha) {
+			response.Fail(c, 101, response.TranslateMsg(c, "CaptchaError"))
+			return
+		}
 	}
 	regStatus := model.StatusCode(global.Config.App.RegisterStatus)
 	// 注册状态可能未配置，默认启用
@@ -328,9 +349,12 @@ func (ct *User) Register(c *gin.Context) {
 
 	u := service.AllService.UserService.Register(f.Username, f.Email, f.Password, regStatus)
 	if u == nil || u.Id == 0 {
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
 		return
 	}
+	// 注册成功，清除登录限制
+	loginLimiter.RemoveLoginAttempts(clientIp, f.Username)
 	if regStatus == model.COMMON_STATUS_DISABLED {
 		// 需要管理员审核
 		response.Fail(c, 101, response.TranslateMsg(c, "RegisterSuccessWaitAdminConfirm"))

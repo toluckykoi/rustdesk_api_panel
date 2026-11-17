@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/global"
 	"github.com/lejianwen/rustdesk-api/v2/service"
@@ -26,8 +28,10 @@ func RustAuth() gin.HandlerFunc {
 			return
 		}
 		//提取token，格式是Bearer {token}
-		//这里只是简单的提取
-		token = token[7:]
+		//这里只是简单的提取; 严格校验 Bearer 前缀, 兼容不带前缀的旧客户端
+		if strings.EqualFold(token[:7], "Bearer ") {
+			token = token[7:]
+		}
 
 		//验证token
 

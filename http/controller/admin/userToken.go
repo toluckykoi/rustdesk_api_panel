@@ -38,7 +38,19 @@ func (ct *UserToken) List(c *gin.Context) {
 		}
 		tx.Order("id desc")
 	})
+	// 脱敏: 列表不返回完整 token, 防止会话凭证被明文查看/冒用
+	for _, ut := range res.UserTokens {
+		ut.Token = maskToken(ut.Token)
+	}
 	response.Success(c, res)
+}
+
+// maskToken token 脱敏, 仅保留前 8 位便于辨识
+func maskToken(t string) string {
+	if len(t) <= 8 {
+		return "******"
+	}
+	return t[:8] + "******"
 }
 
 // Delete 删除

@@ -42,7 +42,7 @@ func (ct *Login) Login(c *gin.Context) {
 	f := &admin.Login{}
 	err := c.ShouldBindJSON(f)
 	if err != nil {
-		loginLimiter.RecordFailedAttempt(clientIp)
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
 		global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", "ParamsError", c.RemoteIP(), clientIp))
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -50,11 +50,18 @@ func (ct *Login) Login(c *gin.Context) {
 
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
-		loginLimiter.RecordFailedAttempt(clientIp)
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
 		global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", "ParamsError", c.RemoteIP(), clientIp))
 		response.Fail(c, 101, errList[0])
 		return
 	}
+
+	// 同时评估 IP 与用户名两个维度的失败次数(用户名维度防止轮换 IP 爆破同一账号)
+	if banned, _ := loginLimiter.LoginSecurityStatus(clientIp, f.Username); banned {
+		response.Fail(c, 101, response.TranslateMsg(c, "LoginBanned"))
+		return
+	}
+	_, needCaptcha = loginLimiter.LoginSecurityStatus(clientIp, f.Username)
 
 	// 检查是否需要验证码
 	if needCaptcha {
@@ -68,8 +75,8 @@ func (ct *Login) Login(c *gin.Context) {
 
 	if u.Id == 0 {
 		global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", "UsernameOrPasswordError", c.RemoteIP(), clientIp))
-		loginLimiter.RecordFailedAttempt(clientIp)
-		if _, needCaptcha = loginLimiter.CheckSecurityStatus(clientIp); needCaptcha {
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
+		if _, needCaptcha = loginLimiter.LoginSecurityStatus(clientIp, f.Username); needCaptcha {
 			response.Fail(c, 110, response.TranslateMsg(c, "UsernameOrPasswordError"))
 		} else {
 			response.Fail(c, 101, response.TranslateMsg(c, "UsernameOrPasswordError"))
@@ -96,7 +103,7 @@ func (ct *Login) Login(c *gin.Context) {
 	})
 
 	// 登录成功，清除登录限制
-	loginLimiter.RemoveAttempts(clientIp)
+	loginLimiter.RemoveLoginAttempts(clientIp, f.Username)
 	responseLoginSuccess(c, u, ut.Token)
 }
 func (ct *Login) Captcha(c *gin.Context) {

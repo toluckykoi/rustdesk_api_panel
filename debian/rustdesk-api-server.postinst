@@ -5,6 +5,11 @@ SERVICE=rustdesk-api.service
 
 if [ "$1" = "configure" ]; then
     mkdir -p /var/log/rustdesk-api
+    # 创建专用系统用户(幂等), 服务以非 root 运行
+    if ! id rustdesk-api >/dev/null 2>&1; then
+        adduser --system --group --home /var/lib/rustdesk-api --no-create-home rustdesk-api || true
+    fi
+    chown -R rustdesk-api:rustdesk-api /var/lib/rustdesk-api /var/log/rustdesk-api || true
 fi
 
 case "$1" in

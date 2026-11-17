@@ -17,6 +17,9 @@ import (
 type Oauth struct {
 }
 
+// oauth 登录完成后缓存保留时长(秒): 供发起方(客户端/SPA)在此窗口内轮询兑换, 之前是永久保存
+const oauthLoginCacheTTL = 300
+
 // OidcAuth
 // @Tags Oauth
 // @Summary OidcAuth
@@ -74,21 +77,48 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken)
 	// 获取 OAuth 缓存
 	v := service.AllService.OauthService.GetOauthCache(q.Code)
 	if v == nil {
-		response.Error(c, response.TranslateMsg(c, "OauthExpired"))
+		// rustdesk 桌面客户端要求 {"body": "<json string>"} 包装(src/hbbs_http/account.rs OidcSession::query),
+		// webclient/admin 读取顶层字段, 两者兼容
+		errMsg := response.TranslateMsg(c, "OauthExpired")
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": errMsg,
+			"body":  `{"error":"` + errMsg + `"}`,
+		})
 		return nil, nil
 	}
 
 	// 如果 UserId 为 0，说明还在授权中
 	if v.UserId == 0 {
 		//fix: 1.4.2 webclient oidc
-		c.JSON(http.StatusOK, gin.H{"message": "Authorization in progress, please login and bind", "error": "No authed oidc is found"})
+		// rustdesk 桌面端对 body 内层的 "No authed oidc is found" 会忽略并继续轮询(account.rs query_task)
+		c.JSON(http.StatusOK, gin.H{
+			"message": "Authorization in progress, please login and bind",
+			"error":   "No authed oidc is found",
+			"body":    `{"error":"No authed oidc is found"}`,
+		})
+		return nil, nil
+	}
+
+	// webauth(客户端授权登录)发起时登记了设备 id/uuid, 轮询必须携带一致的 id/uuid,
+	// 防止 state 泄露(日志/Referer/浏览器历史)后被第三方冒领 token;
+	// 浏览器(SPA)发起的 OIDC 登录没有设备 id/uuid, 不做校验
+	if v.Op == model.OauthTypeWebauth && (q.Id != v.Id || q.Uuid != v.Uuid) {
+		errMsg := response.TranslateMsg(c, "OauthExpired")
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": errMsg,
+			"body":  `{"error":"` + errMsg + `"}`,
+		})
 		return nil, nil
 	}
 
 	// 获取用户信息
 	u = service.AllService.UserService.InfoById(v.UserId)
 	if u == nil {
-		response.Error(c, response.TranslateMsg(c, "UserNotFound"))
+		errMsg := response.TranslateMsg(c, "UserNotFound")
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": errMsg,
+			"body":  `{"error":"` + errMsg + `"}`,
+		})
 		return nil, nil
 	}
 
@@ -129,11 +159,13 @@ func (o *Oauth) OidcAuthQuery(c *gin.Context) {
 	if u == nil || ut == nil {
 		return
 	}
-	c.JSON(http.StatusOK, apiResp.LoginRes{
+	// 顶层保留 LoginRes 字段(webclient 兼容), body 为其 JSON 字符串
+	// (rustdesk 桌面端 OidcSession::query 要求 {"body": ...} 包装)
+	c.JSON(http.StatusOK, (&apiResp.LoginRes{
 		AccessToken: ut.Token,
 		Type:        "access_token",
 		User:        *(&apiResp.UserPayload{}).FromUser(u),
-	})
+	}).WithBody())
 }
 
 // OauthCallback 回调
@@ -224,9 +256,18 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 		user = service.AllService.UserService.InfoByOauthId(op, openid)
 		if user == nil {
 			oauthConfig := oauthService.InfoByOp(op)
-			if !*oauthConfig.AutoRegister {
+			// AutoRegister 可能为 nil(历史数据/未传该字段创建), 避免 nil 指针 panic 导致该 provider 无法登录
+			if oauthConfig == nil || oauthConfig.AutoRegister == nil || !*oauthConfig.AutoRegister {
 				//c.String(http.StatusInternalServerError, "还未绑定用户，请先绑定")
-				oauthCache.UpdateFromOauthUser(oauthUser)
+				// 复制后写回(缓存条目被并发读取, 不能原地修改);
+				// 同时生成一次性绑定令牌写入 HttpOnly cookie:
+				// bindConfirm 必须来自完成本次回调的同一浏览器, 防止钓鱼者
+				// 以自己的第三方身份诱导受害者确认绑定(P1 变体B)
+				nv := *oauthCache
+				nv.UpdateFromOauthUser(oauthUser)
+				nv.BindToken = utils.RandomString(32)
+				oauthService.SetOauthCache(cacheKey, &nv, oauthLoginCacheTTL)
+				service.SetOauthBindCookie(c, nv.BindToken, int(oauthLoginCacheTTL))
 				c.Redirect(http.StatusFound, "/_admin/#/oauth/bind/"+cacheKey)
 				return
 			}
@@ -240,8 +281,11 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 				return
 			}
 		}
-		oauthCache.UserId = user.Id
-		oauthService.SetOauthCache(cacheKey, oauthCache, 0)
+		// 复制后写回, 避免与轮询/确认请求并发读写同一缓存条目
+		nv := *oauthCache
+		nv.UserId = user.Id
+		// 登录完成后只保留有限窗口供发起方轮询兑换, 不再永久保存
+		oauthService.SetOauthCache(cacheKey, &nv, oauthLoginCacheTTL)
 		// 如果是webadmin，登录成功后跳转到webadmin
 		if oauthCache.DeviceType == model.LoginLogClientWebAdmin {
 			/*service.AllService.UserService.Login(u, &model.LoginLog{

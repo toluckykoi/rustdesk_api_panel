@@ -13,7 +13,6 @@ import (
 
 func ApiInit(g *gin.Engine) {
 
-	//g.Use(middleware.Cors())
 	//swagger
 	if global.Config.App.ShowSwagger == 1 {
 		g.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.InstanceName("api")))
@@ -28,7 +27,8 @@ func ApiInit(g *gin.Engine) {
 		frg.GET("/", i.Index)
 		frg.GET("/version", i.Version)
 
-		frg.POST("/heartbeat", i.Heartbeat)
+		//心跳为未认证协议接口(客户端周期上报), 按 IP 限流防止灌库
+		frg.POST("/heartbeat", middleware.IPRateLimit(300), i.Heartbeat)
 	}
 
 	{
@@ -42,9 +42,12 @@ func ApiInit(g *gin.Engine) {
 	{
 		o := &api.Oauth{}
 		// [method:POST] [uri:/api/oidc/auth]
-		frg.POST("/oidc/auth", o.OidcAuth)
+		// oauth 发起接口未认证, 按 IP 限流防止批量发起待确认登录(钓鱼/内存占用)
+		oauthLimit := middleware.IPRateLimit(30)
+		frg.POST("/oidc/auth", oauthLimit, o.OidcAuth)
 		// [method:GET] [uri:/api/oidc/auth-query?code=abc&id=xxxxx&uuid=xxxxx]
-		frg.GET("/oidc/auth-query", o.OidcAuthQuery)
+		// 轮询兑换端点限流(桌面客户端轮询频率约 30/min, 120/min 足够正常使用)
+		frg.GET("/oidc/auth-query", middleware.IPRateLimit(120), o.OidcAuthQuery)
 		//api/oauth/callback
 		frg.GET("/oauth/callback", o.OauthCallback)
 		frg.GET("/oauth/login", o.OauthCallback)
@@ -56,8 +59,9 @@ func ApiInit(g *gin.Engine) {
 	}
 	{
 		pe := &api.Peer{}
-		//提交系统信息
-		frg.POST("/sysinfo", pe.SysInfo)
+		//提交系统信息(未认证协议接口, 按 IP 限流防止伪造设备档案灌库)
+		sysinfoLimit := middleware.IPRateLimit(300)
+		frg.POST("/sysinfo", sysinfoLimit, pe.SysInfo)
 		frg.POST("/sysinfo_ver", pe.SysInfoVer)
 	}
 
@@ -66,14 +70,27 @@ func ApiInit(g *gin.Engine) {
 	}
 
 	{
+		// 协议性未认证写接口按 IP 限流, 防止伪造审计数据灌库(存储 DoS)
+		auditLimit := middleware.IPRateLimit(300)
 		au := &api.Audit{}
 		//[method:POST] [uri:/api/audit/conn]
-		frg.POST("/audit/conn", au.AuditConn)
+		frg.POST("/audit/conn", auditLimit, au.AuditConn)
 		//[method:POST] [uri:/api/audit/file]
-		frg.POST("/audit/file", au.AuditFile)
+		frg.POST("/audit/file", auditLimit, au.AuditFile)
+		//[method:POST] [uri:/api/audit/alarm] rustdesk 1.5.x 告警审计
+		frg.POST("/audit/alarm", auditLimit, au.AuditAlarm)
 	}
 
 	frg.Use(middleware.RustAuth())
+	{
+		// 已认证的审计查询/备注更新同样限流, 防止遍历 peer_id/session_id 篡改审计数据
+		auditLimit := middleware.IPRateLimit(120)
+		au := &api.Audit{}
+		//[method:GET] [uri:/api/audit/conn/active?id=xx&session_id=xx&conn_type=0] rustdesk 1.5.x
+		frg.GET("/audit/conn/active", auditLimit, au.AuditConnActive)
+		//[method:PUT] [uri:/api/audit] {guid, note} rustdesk 1.5.x 会话备注
+		frg.PUT("/audit", auditLimit, au.AuditNote)
+	}
 	{
 		u := &api.User{}
 		frg.GET("/user/info", u.Info)
@@ -138,7 +155,8 @@ func PersonalRoutes(frg *gin.RouterGroup) {
 func WebClientRoutes(frg *gin.RouterGroup) {
 	w := &api.WebClient{}
 	{
-		frg.POST("/shared-peer", w.SharedPeer)
+		// 游客分享端点未认证, 按 IP 限流防止批量枚举/滥用
+		frg.POST("/shared-peer", middleware.IPRateLimit(60), w.SharedPeer)
 	}
 	{
 		frg.POST("/server-config", middleware.RustAuth(), w.ServerConfig)

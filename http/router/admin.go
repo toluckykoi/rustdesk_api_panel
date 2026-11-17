@@ -21,7 +21,8 @@ func Init(g *gin.Engine) {
 
 	adg := g.Group("/api/admin")
 	LoginBind(adg)
-	adg.POST("/user/register", (&admin.User{}).Register)
+	// 开放注册时按 IP 限流, 防止批量建号
+	adg.POST("/user/register", middleware.IPRateLimit(10), (&admin.User{}).Register)
 
 	ConfigBind(adg)
 
@@ -56,7 +57,7 @@ func Init(g *gin.Engine) {
 
 func RustdeskCmdBind(adg *gin.RouterGroup) {
 	cont := &admin.Rustdesk{}
-	rg := adg.Group("/rustdesk")
+	rg := adg.Group("/rustdesk").Use(middleware.AdminPrivilege())
 	rg.POST("/sendCmd", cont.SendCmd)
 	rg.GET("/cmdList", cont.CmdList)
 	rg.POST("/cmdDelete", cont.CmdDelete)
@@ -68,8 +69,10 @@ func LoginBind(rg *gin.RouterGroup) {
 	rg.GET("/captcha", cont.Captcha)
 	rg.POST("/logout", cont.Logout)
 	rg.GET("/login-options", cont.LoginOptions)
-	rg.POST("/oidc/auth", cont.OidcAuth)
-	rg.GET("/oidc/auth-query", cont.OidcAuthQuery)
+	// oauth 发起接口未认证, 按 IP 限流防止批量发起待确认登录(钓鱼/内存占用)
+	rg.POST("/oidc/auth", middleware.IPRateLimit(30), cont.OidcAuth)
+	// 轮询兑换端点限流, 防止遍历/滥用
+	rg.GET("/oidc/auth-query", middleware.IPRateLimit(120), cont.OidcAuthQuery)
 }
 
 func UserBind(rg *gin.RouterGroup) {
@@ -80,11 +83,11 @@ func UserBind(rg *gin.RouterGroup) {
 		aR.POST("/changeCurPwd", cont.ChangeCurPwd)
 		aR.POST("/myOauth", cont.MyOauth)
 		//aR.GET("/myPeer", cont.MyPeer)
-		aR.POST("/groupUsers", cont.GroupUsers)
 	}
 	aRP := rg.Group("/user").Use(middleware.AdminPrivilege())
 	{
 		cont := &admin.User{}
+		aRP.POST("/groupUsers", cont.GroupUsers)
 		aRP.GET("/list", cont.List)
 		aRP.GET("/detail/:id", cont.Detail)
 		aRP.POST("/create", cont.Create)

@@ -167,3 +167,7 @@ other = "Prohibido."
 description = "Register success, wait admin confirm."
 one = "Registro exitoso, espere la confirmación del administrador."
 other = "Registro exitoso, espere la confirmación del administrador."
+[TooManyRequests]
+description = "Demasiadas solicitudes, inténtelo de nuevo más tarde."
+one = "Demasiadas solicitudes, inténtelo de nuevo más tarde."
+other = "Demasiadas solicitudes, inténtelo de nuevo más tarde."

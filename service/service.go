@@ -60,6 +60,10 @@ func Paginate(page, pageSize uint) func(db *gorm.DB) *gorm.DB {
 		if pageSize == 0 {
 			pageSize = 10
 		}
+		// 限制单页上限, 防止 pageSize 传超大值全表加载(内部调用最大 9999)
+		if pageSize > 10000 {
+			pageSize = 10000
+		}
 		offset := (page - 1) * pageSize
 		return db.Offset(int(offset)).Limit(int(pageSize))
 	}

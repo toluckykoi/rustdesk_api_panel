@@ -22,6 +22,12 @@ func ApiInit() {
 		if err != nil {
 			panic(err)
 		}
+	} else {
+		// 未配置 trust-proxy 时显式不信任任何代理, 避免 X-Forwarded-For 伪造 ClientIP
+		// 绕过登录限流/封禁, 或把任意真实 IP 灌进封禁名单
+		if err := g.SetTrustedProxies(nil); err != nil {
+			panic(err)
+		}
 	}
 
 	if global.Config.Gin.Mode == gin.ReleaseMode {

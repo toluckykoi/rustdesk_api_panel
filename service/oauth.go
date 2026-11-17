@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"golang.org/x/oauth2"
@@ -49,6 +50,10 @@ type OauthCacheItem struct {
 	Email      string `json:"email"`
 	Verifier   string `json:"verifier"` // used for oauth pkce
 	Nonce      string `json:"nonce"`
+	// BindToken 登录→绑定流程的一次性浏览器绑定令牌:
+	// 回调完成后随机生成并写入 HttpOnly cookie 与缓存, bindConfirm 必须携带一致值,
+	// 保证"完成第三方回调的浏览器"与"确认绑定的浏览器"是同一个, 防止钓鱼绑定
+	BindToken string `json:"bind_token,omitempty"`
 }
 
 func (oci *OauthCacheItem) ToOauthUser() *model.OauthUser {
@@ -61,6 +66,10 @@ func (oci *OauthCacheItem) ToOauthUser() *model.OauthUser {
 }
 
 var OauthCache = &sync.Map{}
+
+// oauthTimers 保存每个 key 的过期定时器, 供 SetOauthCache 续期时取消旧定时器,
+// 避免"旧 TTL 提前删除续期后的新条目"(例如确认/回调续期后轮询窗口被截断)
+var oauthTimers = &sync.Map{}
 
 const (
 	OauthActionTypeLogin = "login"
@@ -83,16 +92,43 @@ func (os *OauthService) GetOauthCache(key string) *OauthCacheItem {
 }
 
 func (os *OauthService) SetOauthCache(key string, item *OauthCacheItem, expire uint) {
+	// 续期前取消旧定时器, 防止旧 TTL 提前删除新条目
+	if t, ok := oauthTimers.Load(key); ok {
+		t.(*time.Timer).Stop()
+	}
 	OauthCache.Store(key, item)
 	if expire > 0 {
-		time.AfterFunc(time.Duration(expire)*time.Second, func() {
-			os.DeleteOauthCache(key)
+		t := time.AfterFunc(time.Duration(expire)*time.Second, func() {
+			// 仅当缓存中仍是本条目时才删除(条目按指针比较),
+			// 防止与并发续期竞态时误删新条目
+			if cur, ok := OauthCache.Load(key); ok && cur == any(item) {
+				os.DeleteOauthCache(key)
+				oauthTimers.Delete(key)
+			}
 		})
+		oauthTimers.Store(key, t)
 	}
 }
 
 func (os *OauthService) DeleteOauthCache(key string) {
 	OauthCache.Delete(key)
+}
+
+// OauthBindCookieName 登录→绑定流程的一次性浏览器绑定 cookie,
+// 与缓存中的 OauthCacheItem.BindToken 配对校验
+const OauthBindCookieName = "oauth_bind_tk"
+
+// SetOauthBindCookie 在登录→绑定跳转时下发一次性绑定令牌(HttpOnly, SameSite=Lax),
+// 确保只有完成第三方回调的同一浏览器能调用 bindConfirm(防止钓鱼绑定)
+func SetOauthBindCookie(c *gin.Context, token string, maxAge int) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     OauthBindCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonce, url string) {
@@ -218,19 +254,19 @@ func getHTTPClientWithProxy() *http.Client {
 	if Config.Proxy.Enable {
 		if Config.Proxy.Host == "" {
 			Logger.Warn("Proxy is enabled but proxy host is empty.")
-			return http.DefaultClient
+			return &http.Client{Timeout: timeout}
 		}
 		proxyURL, err := url.Parse(Config.Proxy.Host)
 		if err != nil {
 			Logger.Warn("Invalid proxy URL: ", err)
-			return http.DefaultClient
+			return &http.Client{Timeout: timeout}
 		}
 		transport := &http.Transport{
 			Proxy: http.ProxyURL(proxyURL),
 		}
 		return &http.Client{Transport: transport, Timeout: timeout}
 	}
-	return http.DefaultClient
+	return &http.Client{Timeout: timeout}
 }
 func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.Provider, code string, verifier string, nonce string, userData interface{}) (err error, client *http.Client) {
 

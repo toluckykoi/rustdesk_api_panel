@@ -1,16 +1,30 @@
 package api
 
 import (
+	"net/http"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 	request "github.com/lejianwen/rustdesk-api/v2/http/request/api"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
-	"time"
 )
 
 type Audit struct {
+}
+
+// maxAuditNoteLen 备注/告警等自由文本字段的最大长度
+const maxAuditNoteLen = 512
+
+// truncateNote 按 rune 截断超长的备注文本
+func truncateNote(note string) string {
+	rs := []rune(note)
+	if len(rs) <= maxAuditNoteLen {
+		return note
+	}
+	return string(rs[:maxAuditNoteLen])
 }
 
 // AuditConn
@@ -30,10 +44,9 @@ func (a *Audit) AuditConn(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	/*ttt := &gin.H{}
-	c.ShouldBindBodyWith(ttt, binding.JSON)
-	fmt.Println(ttt)*/
 	ac := af.ToAuditConn()
+	// 备注为自由文本, 限制长度防止滥用
+	af.Note = truncateNote(af.Note)
 	if af.Action == model.AuditActionNew {
 		service.AllService.AuditService.CreateAuditConn(ac)
 	} else if af.Action == model.AuditActionClose {
@@ -43,18 +56,95 @@ func (a *Audit) AuditConn(c *gin.Context) {
 			service.AllService.AuditService.UpdateAuditConn(ex)
 		}
 	} else if af.Action == "" {
-		ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId)
-		if ex.Id != 0 {
-			up := &model.AuditConn{
-				IdModel:   model.IdModel{Id: ex.Id},
-				FromPeer:  ac.FromPeer,
-				FromName:  ac.FromName,
-				SessionId: ac.SessionId,
-				Type:      ac.Type,
+		// 1.5.x 控制端在会话中修改备注时只发送 {id, session_id, note},
+		// 不携带 peer/conn_id 字段
+		if af.Note != "" && !af.HasPeer() {
+			service.AllService.AuditService.UpdateNoteByPeerIdAndSessionId(af.Id, ac.SessionId, af.Note)
+		} else if af.HasPeer() {
+			ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId)
+			if ex.Id != 0 {
+				up := &model.AuditConn{
+					IdModel:   model.IdModel{Id: ex.Id},
+					FromPeer:  ac.FromPeer,
+					FromName:  ac.FromName,
+					SessionId: ac.SessionId,
+					Type:      ac.Type,
+				}
+				service.AllService.AuditService.UpdateAuditConn(up)
 			}
-			service.AllService.AuditService.UpdateAuditConn(up)
 		}
 	}
+	response.Success(c, "")
+}
+
+// AuditConnActive
+// @Tags 审计
+// @Summary 查询活跃连接审计的 guid
+// @Description rustdesk 1.5.x 控制端在会话中查询审计 guid, 响应体为 JSON 字符串 (model.dart _queryAuditGuid)
+// @Produce  json
+// @Param id query string true "被控端设备id"
+// @Param session_id query string true "会话id"
+// @Param conn_type query int false "连接类型"
+// @Success 200 {string} string
+// @Router /audit/conn/active [get]
+func (a *Audit) AuditConnActive(c *gin.Context) {
+	id := c.Query("id")
+	sessionId := c.Query("session_id")
+	if id == "" || sessionId == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Not Found"})
+		return
+	}
+	ex := service.AllService.AuditService.FindActiveByPeerIdAndSessionId(id, sessionId)
+	if ex.Id == 0 || ex.Guid == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Not Found"})
+		return
+	}
+	// 客户端 jsonDecode(response.body) as String?, 需要返回带引号的 JSON 字符串
+	c.JSON(http.StatusOK, ex.Guid)
+}
+
+// AuditNote
+// @Tags 审计
+// @Summary 按 guid 更新连接审计备注
+// @Description rustdesk 1.5.x 会话结束补写备注 (dialog.dart PUT /api/audit)
+// @Accept  json
+// @Produce  json
+// @Param body body request.AuditNoteForm true "备注"
+// @Success 200 {string} string ""
+// @Router /audit [put]
+func (a *Audit) AuditNote(c *gin.Context) {
+	af := &request.AuditNoteForm{}
+	if err := c.ShouldBindJSON(af); err != nil {
+		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if af.Guid == "" {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	af.Note = truncateNote(af.Note)
+	service.AllService.AuditService.UpdateNoteByGuid(af.Guid, af.Note)
+	response.Success(c, "")
+}
+
+// AuditAlarm
+// @Tags 审计
+// @Summary 告警审计
+// @Description rustdesk 1.5.x 告警上报 (connection.rs post_alarm_audit)
+// @Accept  json
+// @Produce  json
+// @Param body body request.AuditAlarmForm true "告警"
+// @Success 200 {string} string ""
+// @Router /audit/alarm [post]
+func (a *Audit) AuditAlarm(c *gin.Context) {
+	af := &request.AuditAlarmForm{}
+	err := c.ShouldBindBodyWith(af, binding.JSON)
+	if err != nil {
+		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	af.Info = truncateNote(af.Info)
+	service.AllService.AuditService.CreateAuditAlarm(af.ToAuditAlarm())
 	response.Success(c, "")
 }
 

@@ -11,7 +11,8 @@ func Logger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		global.Logger.WithFields(
 			logrus.Fields{
-				"uri":    c.Request.URL,
+				// 仅记录路径, 不记录 query(避免 oauth code/state 等敏感参数进日志)
+				"uri":    c.Request.URL.Path,
 				"ip":     c.ClientIP(),
 				"method": c.Request.Method,
 			}).Debug("Request")

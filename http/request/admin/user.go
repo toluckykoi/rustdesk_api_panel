@@ -71,6 +71,9 @@ type RegisterForm struct {
 	Email           string `json:"email"` // validate:"required,email"
 	Password        string `json:"password" validate:"required,gte=4,lte=32"`
 	ConfirmPassword string `json:"confirm_password" validate:"required,gte=4,lte=32"`
+	// 失败次数达到阈值后需要携带验证码, 可选字段
+	Captcha   string `json:"captcha,omitempty"`
+	CaptchaId string `json:"captcha_id,omitempty"`
 }
 
 type UserTokenBatchDeleteForm struct {

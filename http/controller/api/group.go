@@ -34,6 +34,7 @@ func (g *Group) Users(c *gin.Context) {
 		response.Error(c, err.Error())
 		return
 	}
+	q.Page, q.PageSize = apiReq.ResolvePage(c, q.Page, q.PageSize)
 	u := service.AllService.UserService.CurUser(c)
 	gr := service.AllService.GroupService.InfoById(u.GroupId)
 	userList := &model.UserList{}
@@ -79,6 +80,7 @@ func (g *Group) Peers(c *gin.Context) {
 		response.Error(c, err.Error())
 		return
 	}
+	q.Page, q.PageSize = apiReq.ResolvePage(c, q.Page, q.PageSize)
 	gr := service.AllService.GroupService.InfoById(u.GroupId)
 	users := make([]*model.User, 0, 1)
 	if !*u.IsAdmin && gr.Type != model.GroupTypeShare {
@@ -138,13 +140,17 @@ func (g *Group) Peers(c *gin.Context) {
 func (g *Group) Device(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	if !service.AllService.UserService.IsAdmin(u) {
-		response.Error(c, "Permission denied")
+		// rustdesk 客户端会对该接口做错误容忍, 但返回 200 空列表可以避免无谓的错误日志
+		c.JSON(http.StatusOK, response.DataResponse{
+			Total: 0,
+			Data:  make([]*model.DeviceGroup, 0),
+		})
 		return
 	}
 	allGroup := service.AllService.GroupService.DeviceGroupList(1, 999, nil)
 
 	c.JSON(http.StatusOK, response.DataResponse{
-		Total: 0,
+		Total: uint(len(allGroup.DeviceGroups)),
 		Data:  allGroup.DeviceGroups,
 	})
 }

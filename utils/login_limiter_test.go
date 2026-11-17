@@ -288,3 +288,41 @@ func TestB64CaptchaFlow(t *testing.T) {
 		t.Error("验证成功后应该重置状态")
 	}
 }
+
+// TestUsernameFlow 用户名维度限流: 防止轮换 IP 爆破同一账号
+func TestUsernameFlow(t *testing.T) {
+	policy := SecurityPolicy{CaptchaThreshold: 1}
+	limiter := NewLoginLimiter(policy)
+	ip := "10.0.0.99"
+
+	// 同一 IP 对同一用户名失败 2 次: IP 维度(阈值1)与用户名维度(阈值2)都应要求验证码
+	limiter.RecordFailedLogin(ip, "admin")
+	limiter.RecordFailedLogin(ip, "admin")
+	if banned, _ := limiter.LoginSecurityStatus(ip, "admin"); banned {
+		t.Error("ban-threshold 未配置时不应封禁")
+	}
+	if _, need := limiter.LoginSecurityStatus(ip, "admin"); !need {
+		t.Error("应该需要验证码")
+	}
+
+	// 攻击者轮换 IP: 用户名维度仍应要求验证码
+	if _, need := limiter.LoginSecurityStatus("10.0.0.100", "admin"); !need {
+		t.Error("换IP后仍应该需要验证码(用户名维度)")
+	}
+
+	// 其他用户名不受影响
+	if _, need := limiter.LoginSecurityStatus("10.0.0.100", "other"); need {
+		t.Error("其他用户不应该需要验证码")
+	}
+
+	// 用户名维度不应触发封禁
+	if banned, _ := limiter.LoginSecurityStatus(ip, "admin"); banned {
+		t.Error("用户名维度不应触发封禁")
+	}
+
+	// 登录成功清除两个维度的计数
+	limiter.RemoveLoginAttempts(ip, "admin")
+	if _, need := limiter.LoginSecurityStatus(ip, "admin"); need {
+		t.Error("清除后不应该需要验证码")
+	}
+}

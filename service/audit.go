@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/google/uuid"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"gorm.io/gorm"
 )
@@ -22,8 +23,21 @@ func (as *AuditService) AuditConnList(page, pageSize uint, where func(tx *gorm.D
 	return
 }
 
-// Create 创建
+// Create 创建。rustdesk 客户端在传输失败/5xx 时会携带同一个 nonce 重试,
+// 这里按 nonce 去重保证幂等;同时为每条记录生成 guid,供 1.5.x 的
+// conn/active + PUT /api/audit 备注流程使用。
 func (as *AuditService) CreateAuditConn(u *model.AuditConn) error {
+	if u.Nonce != "" {
+		// nonce 无唯一索引, 并发下查重存在竞态, 用进程内锁串行化同一 nonce 的写入
+		Lock.Lock("audit_nonce_" + u.Nonce)
+		defer Lock.UnLock("audit_nonce_" + u.Nonce)
+		ex := &model.AuditConn{}
+		if DB.Where("nonce = ?", u.Nonce).First(ex).Error == nil && ex.Id != 0 {
+			*u = *ex
+			return nil
+		}
+	}
+	u.Guid = uuid.NewString()
 	res := DB.Create(u).Error
 	return res
 }
@@ -41,6 +55,35 @@ func (as *AuditService) InfoByPeerIdAndConnId(peerId string, connId int64) (res 
 	res = &model.AuditConn{}
 	DB.Where("peer_id = ? and conn_id = ?", peerId, connId).First(res)
 	return
+}
+
+// FindActiveByPeerIdAndSessionId 查找未关闭的连接审计记录(1.5.x conn/active 使用)
+func (as *AuditService) FindActiveByPeerIdAndSessionId(peerId, sessionId string) (res *model.AuditConn) {
+	res = &model.AuditConn{}
+	DB.Where("peer_id = ? and session_id = ? and close_time = 0", peerId, sessionId).Order("id desc").First(res)
+	return
+}
+
+// UpdateNoteByGuid 按 guid 更新会话备注(1.5.x PUT /api/audit)
+func (as *AuditService) UpdateNoteByGuid(guid, note string) error {
+	if guid == "" {
+		return nil
+	}
+	return DB.Model(&model.AuditConn{}).Where("guid = ?", guid).Update("note", note).Error
+}
+
+// UpdateNoteByPeerIdAndSessionId 按 peer+session 更新最新一条记录的备注
+func (as *AuditService) UpdateNoteByPeerIdAndSessionId(peerId, sessionId, note string) error {
+	ex := as.FindActiveByPeerIdAndSessionId(peerId, sessionId)
+	if ex.Id == 0 {
+		// 会话可能已关闭, 退化为按 peer+session 取最新一条
+		ex = &model.AuditConn{}
+		DB.Where("peer_id = ? and session_id = ?", peerId, sessionId).Order("id desc").First(ex)
+	}
+	if ex.Id == 0 {
+		return nil
+	}
+	return DB.Model(&model.AuditConn{}).Where("id = ?", ex.Id).Update("note", note).Error
 }
 
 // ConnInfoById
@@ -73,6 +116,14 @@ func (as *AuditService) AuditFileList(page, pageSize uint, where func(tx *gorm.D
 
 // CreateAuditFile
 func (as *AuditService) CreateAuditFile(u *model.AuditFile) error {
+	if u.Nonce != "" {
+		Lock.Lock("audit_nonce_" + u.Nonce)
+		defer Lock.UnLock("audit_nonce_" + u.Nonce)
+		ex := &model.AuditFile{}
+		if DB.Where("nonce = ?", u.Nonce).First(ex).Error == nil && ex.Id != 0 {
+			return nil
+		}
+	}
 	res := DB.Create(u).Error
 	return res
 }
@@ -91,4 +142,46 @@ func (as *AuditService) BatchDeleteAuditConn(ids []uint) error {
 
 func (as *AuditService) BatchDeleteAuditFile(ids []uint) error {
 	return DB.Where("id in (?)", ids).Delete(&model.AuditFile{}).Error
+}
+
+// CreateAuditAlarm
+func (as *AuditService) CreateAuditAlarm(u *model.AuditAlarm) error {
+	if u.Nonce != "" {
+		Lock.Lock("audit_nonce_" + u.Nonce)
+		defer Lock.UnLock("audit_nonce_" + u.Nonce)
+		ex := &model.AuditAlarm{}
+		if DB.Where("nonce = ?", u.Nonce).First(ex).Error == nil && ex.Id != 0 {
+			return nil
+		}
+	}
+	res := DB.Create(u).Error
+	return res
+}
+
+func (as *AuditService) AuditAlarmList(page, pageSize uint, where func(tx *gorm.DB)) (res *model.AuditAlarmList) {
+	res = &model.AuditAlarmList{}
+	res.Page = int64(page)
+	res.PageSize = int64(pageSize)
+	tx := DB.Model(&model.AuditAlarm{})
+	if where != nil {
+		where(tx)
+	}
+	tx.Count(&res.Total)
+	tx.Scopes(Paginate(page, pageSize))
+	tx.Find(&res.AuditAlarms)
+	return
+}
+
+func (as *AuditService) DeleteAuditAlarm(u *model.AuditAlarm) error {
+	return DB.Delete(u).Error
+}
+
+func (as *AuditService) AlarmInfoById(id uint) (res *model.AuditAlarm) {
+	res = &model.AuditAlarm{}
+	DB.Where("id = ?", id).First(res)
+	return
+}
+
+func (as *AuditService) BatchDeleteAuditAlarm(ids []uint) error {
+	return DB.Where("id in (?)", ids).Delete(&model.AuditAlarm{}).Error
 }

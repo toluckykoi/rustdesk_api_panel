@@ -352,7 +352,10 @@ func (a *Ab) Personal(c *gin.Context) {
 			"rule": 3,
 		})
 	} else {
-		c.JSON(http.StatusOK, nil)
+		// rustdesk 客户端(1.2~1.5.x)对 /api/ab/personal 返回 404 时会自动
+		// 回退到 legacy 地址簿模式(ab_model.dart _getPersonalAbGuid);
+		// 返回 200 "null" 反而会被客户端当作解析错误中断整个地址簿拉取
+		c.JSON(http.StatusNotFound, gin.H{"error": "Not Found"})
 	}
 
 }
@@ -441,7 +444,7 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"total": 0, //len(res),
+		"total": len(res),
 		"data":  res,
 	})
 }
@@ -707,7 +710,7 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 		return
 	}
 	//允许的字段
-	allowUp := []string{"password", "hash", "tags", "alias"}
+	allowUp := []string{"password", "hash", "tags", "alias", "note"}
 	//f中的字段如果不在allowUp中，就删除
 	for k := range f {
 		if !utils.InArray(k, allowUp) {

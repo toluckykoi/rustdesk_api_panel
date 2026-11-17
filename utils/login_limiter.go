@@ -2,6 +2,7 @@ package utils
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"time"
 )
@@ -40,7 +41,7 @@ type BanRecord struct {
 type LoginLimiter struct {
 	mu          sync.Mutex
 	policy      SecurityPolicy
-	attempts    map[string][]time.Time //
+	attempts    map[string][]time.Time // 失败计数, key 为 ip 或 "u:"+username(用户名维度)
 	captchas    map[string]CaptchaMeta
 	bannedIPs   map[string]BanRecord
 	provider    CaptchaProvider
@@ -98,23 +99,85 @@ func (ll *LoginLimiter) RecordFailedAttempt(ip string) {
 		return
 	}
 
+	// 记录失败并获取窗口内的失败次数(必须无条件记录, 封禁阈值关闭时仅计数)
+	attempts := ll.recordAttempt(ip)
+	// 检查封禁条件
+	if ll.policy.BanThreshold > 0 && attempts >= ll.policy.BanThreshold {
+		ll.banIP(ip, "excessive failed attempts")
+	}
+}
+
+// recordAttempt 在指定 key(ip 或用户名)上记录一次失败, 返回窗口内的失败次数
+func (ll *LoginLimiter) recordAttempt(key string) int {
 	now := time.Now()
 	windowStart := now.Add(-ll.policy.AttemptsWindow)
 
 	// 清理过期尝试
-	validAttempts := ll.pruneAttempts(ip, windowStart)
+	validAttempts := ll.pruneAttempts(key, windowStart)
 
 	// 记录新尝试
 	validAttempts = append(validAttempts, now)
-	ll.attempts[ip] = validAttempts
+	ll.attempts[key] = validAttempts
+	return len(validAttempts)
+}
 
-	// 检查封禁条件
-	if ll.policy.BanThreshold > 0 && len(validAttempts) >= ll.policy.BanThreshold {
-		ll.banIP(ip, "excessive failed attempts")
+// userKey 用户名维度的计数 key
+func userKey(username string) string {
+	return "u:" + strings.ToLower(username)
+}
+
+// RecordFailedLogin 在 IP 与用户名两个维度同时记账
+func (ll *LoginLimiter) RecordFailedLogin(ip, username string) {
+	if ll.isDisabled() {
+		return
+	}
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+
+	if banned, _ := ll.isBanned(ip); banned {
 		return
 	}
 
+	// IP 维度: 记录失败, 可能触发 IP 封禁
+	ipAttempts := ll.recordAttempt(ip)
+	if ll.policy.BanThreshold > 0 && ipAttempts >= ll.policy.BanThreshold {
+		ll.banIP(ip, "excessive failed attempts")
+	}
+	// 用户名维度: 只触发验证码要求, 不封禁, 避免被恶意灌失败次数锁死账号
+	ll.recordAttempt(userKey(username))
+}
+
+// LoginSecurityStatus 同时评估 IP 与用户名维度的安全状态
+// banned: IP 已被封禁(登录不可用); captchaRequired: 需要验证码
+func (ll *LoginLimiter) LoginSecurityStatus(ip, username string) (banned bool, captchaRequired bool) {
+	if ll.isDisabled() {
+		return
+	}
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+
+	// 检查封禁状态
+	if banned, _ = ll.isBanned(ip); banned {
+		return
+	}
+
+	cutoff := time.Now().Add(-ll.policy.AttemptsWindow)
+	ipFails := len(ll.pruneAttempts(ip, cutoff))
+	userFails := len(ll.pruneAttempts(userKey(username), cutoff))
+
+	// 用户名维度阈值取 2 倍, 提高误伤门槛(多个用户共用出口 IP 时也会累计用户名计数)
+	captchaRequired = ipFails >= ll.policy.CaptchaThreshold ||
+		(ll.policy.CaptchaThreshold > 0 && userFails >= ll.policy.CaptchaThreshold*2)
 	return
+}
+
+// RemoveLoginAttempts 登录成功后清除 IP 与用户名两个维度的失败记录
+func (ll *LoginLimiter) RemoveLoginAttempts(ip, username string) {
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+
+	delete(ll.attempts, ip)
+	delete(ll.attempts, userKey(username))
 }
 
 // 生成验证码

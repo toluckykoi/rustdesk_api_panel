@@ -161,3 +161,7 @@ other = "금지됨."
 description = "Register success wait admin confirm."
 one = "가입 성공, 관리자 확인 대기 중."
 other = "가입 성공, 관리자 확인 대기 중."
+[TooManyRequests]
+description = "요청이 너무 많습니다. 잠시 후 다시 시도하십시오."
+one = "요청이 너무 많습니다. 잠시 후 다시 시도하십시오."
+other = "요청이 너무 많습니다. 잠시 후 다시 시도하십시오."

@@ -28,12 +28,18 @@ type OauthForm struct {
 }
 
 func (of *OauthForm) ToOauth() *model.Oauth {
+	autoRegister := of.AutoRegister
+	if autoRegister == nil {
+		// 默认关闭自动注册, 避免产生 NULL 数据导致 OAuth 登录流程空指针 panic
+		f := false
+		autoRegister = &f
+	}
 	oa := &model.Oauth{
 		Op:           of.Op,
 		OauthType:    of.OauthType,
 		ClientId:     of.ClientId,
 		ClientSecret: of.ClientSecret,
-		AutoRegister: of.AutoRegister,
+		AutoRegister: autoRegister,
 		Issuer:       of.Issuer,
 		Scopes:       of.Scopes,
 		PkceEnable:   of.PkceEnable,
