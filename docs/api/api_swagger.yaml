@@ -6,15 +6,38 @@ definitions:
         example: '{"tags":["tag1","tag2","tag3"],"peers":[{"id":"abc","username":"abv-l","hostname":"","platform":"Windows","alias":"","tags":["tag1","tag2"],"hash":"hash"}],"tag_colors":"{\"tag1\":4288585374,\"tag2\":4278238420,\"tag3\":4291681337}"}'
         type: string
     type: object
+  api.AuditAlarmForm:
+    properties:
+      conn_audit_ref:
+        type: string
+      conn_id:
+        type: integer
+      id:
+        type: string
+      info:
+        type: string
+      nonce:
+        type: string
+      typ:
+        type: integer
+      uuid:
+        type: string
+    type: object
   api.AuditConnForm:
     properties:
       action:
+        type: string
+      conn_audit_ref:
         type: string
       conn_id:
         type: integer
       id:
         type: string
       ip:
+        type: string
+      nonce:
+        type: string
+      note:
         type: string
       peer:
         items:
@@ -35,6 +58,8 @@ definitions:
         type: string
       is_file:
         type: boolean
+      nonce:
+        type: string
       path:
         type: string
       peer_id:
@@ -42,6 +67,13 @@ definitions:
       type:
         type: integer
       uuid:
+        type: string
+    type: object
+  api.AuditNoteForm:
+    properties:
+      guid:
+        type: string
+      note:
         type: string
     type: object
   api.DeviceInfoInLogin:
@@ -57,6 +89,13 @@ definitions:
     properties:
       autoLogin:
         type: boolean
+      captcha:
+        description: |-
+          失败次数达到阈值后需要携带验证码(与 admin 登录一致), 可选字段,
+          rustdesk 客户端不支持验证码时, 该 IP/账号会等待窗口期过后才能继续登录
+        type: string
+      captcha_id:
+        type: string
       deviceInfo:
         $ref: '#/definitions/api.DeviceInfoInLogin'
       id:
@@ -110,6 +149,10 @@ definitions:
     type: object
   api.UserPayload:
     properties:
+      avatar:
+        type: string
+      display_name:
+        type: string
       email:
         type: string
       info:
@@ -598,6 +641,50 @@ paths:
       summary: 标签
       tags:
       - 地址[Personal]
+  /audit:
+    put:
+      consumes:
+      - application/json
+      description: rustdesk 1.5.x 会话结束补写备注 (dialog.dart PUT /api/audit)
+      parameters:
+      - description: 备注
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.AuditNoteForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: string
+      summary: 按 guid 更新连接审计备注
+      tags:
+      - 审计
+  /audit/alarm:
+    post:
+      consumes:
+      - application/json
+      description: rustdesk 1.5.x 告警上报 (connection.rs post_alarm_audit)
+      parameters:
+      - description: 告警
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.AuditAlarmForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: string
+      summary: 告警审计
+      tags:
+      - 审计
   /audit/conn:
     post:
       consumes:
@@ -622,6 +709,34 @@ paths:
           schema:
             $ref: '#/definitions/response.Response'
       summary: 审计连接
+      tags:
+      - 审计
+  /audit/conn/active:
+    get:
+      description: rustdesk 1.5.x 控制端在会话中查询审计 guid, 响应体为 JSON 字符串 (model.dart _queryAuditGuid)
+      parameters:
+      - description: 被控端设备id
+        in: query
+        name: id
+        required: true
+        type: string
+      - description: 会话id
+        in: query
+        name: session_id
+        required: true
+        type: string
+      - description: 连接类型
+        in: query
+        name: conn_type
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: string
+      summary: 查询活跃连接审计的 guid
       tags:
       - 审计
   /audit/file:

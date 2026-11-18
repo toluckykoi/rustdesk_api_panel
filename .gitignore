@@ -7,3 +7,5 @@ resources/admin
 release
 data/rustdeskapi.db
 data/jwt.key
+# local dev
+apimain.exe

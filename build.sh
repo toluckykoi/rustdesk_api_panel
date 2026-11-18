@@ -14,16 +14,33 @@ go env -w CGO_ENABLED=1
 go env -w GOOS=linux
 go env -w GOARCH=${GOARCH}
 
+# ========== 1. Build frontend (rustdesk-api-web) ==========
+if [ -f "resources/rustdesk-api-web/package.json" ]; then
+    echo "[1/3] Building frontend..."
+    (
+        cd resources/rustdesk-api-web || exit 1
+        if [ ! -d "node_modules" ]; then
+            echo "Installing frontend dependencies..."
+            npm install --registry=https://registry.npmmirror.com
+        fi
+        npm run build
+    )
+    echo "Copying frontend dist to resources/admin..."
+    rm -rf resources/admin
+    cp -ar resources/rustdesk-api-web/dist resources/admin
+else
+    echo "[warn] resources/rustdesk-api-web not found, skip frontend build, use existing resources/admin"
+fi
 
-# Generate Swagger documentation if DOCS is not empty
+# ========== 2. Generate Swagger documentation ==========
 if [ -n "${DOCS}" ]; then
+    echo "[2/3] Generating swagger docs..."
     # Check if swag is installed
     if ! command -v swag &> /dev/null; then
         echo "swag command not found. Please install it using:"
         echo "go install github.com/swaggo/swag/cmd/swag@latest"
         echo "Skipping Swagger documentation generation due to missing swag tool."
     else
-        echo "Generating Swagger documentation..."
         swag init -g cmd/apimain.go --output docs/api --instanceName api --exclude http/controller/admin
         swag init -g cmd/apimain.go --output docs/admin --instanceName admin --exclude http/controller/api
     fi
@@ -31,11 +48,13 @@ else
     echo "Skipping Swagger documentation generation due to DOCS is empty."
 fi
 
-# Compile the Go code and output it to the release directory
+# ========== 3. Compile the Go code ==========
+echo "[3/3] Building backend..."
 go build -o release/apimain cmd/apimain.go
 
-# Copy resource files to the release directory
+# Copy resource files to the release directory (exclude frontend source dir to keep node_modules out)
 cp -ar resources release/
+rm -rf release/resources/rustdesk-api-web
 cp -ar docs release/
 cp -ar conf release/
 

@@ -653,6 +653,74 @@ const docTemplateapi = `{
                 }
             }
         },
+        "/audit": {
+            "put": {
+                "description": "rustdesk 1.5.x 会话结束补写备注 (dialog.dart PUT /api/audit)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "审计"
+                ],
+                "summary": "按 guid 更新连接审计备注",
+                "parameters": [
+                    {
+                        "description": "备注",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AuditNoteForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/audit/alarm": {
+            "post": {
+                "description": "rustdesk 1.5.x 告警上报 (connection.rs post_alarm_audit)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "审计"
+                ],
+                "summary": "告警审计",
+                "parameters": [
+                    {
+                        "description": "告警",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AuditAlarmForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/audit/conn": {
             "post": {
                 "description": "审计连接",
@@ -688,6 +756,48 @@ const docTemplateapi = `{
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/audit/conn/active": {
+            "get": {
+                "description": "rustdesk 1.5.x 控制端在会话中查询审计 guid, 响应体为 JSON 字符串 (model.dart _queryAuditGuid)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "审计"
+                ],
+                "summary": "查询活跃连接审计的 guid",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "被控端设备id",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "会话id",
+                        "name": "session_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "连接类型",
+                        "name": "conn_type",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -1382,10 +1492,39 @@ const docTemplateapi = `{
                 }
             }
         },
+        "api.AuditAlarmForm": {
+            "type": "object",
+            "properties": {
+                "conn_audit_ref": {
+                    "type": "string"
+                },
+                "conn_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "info": {
+                    "type": "string"
+                },
+                "nonce": {
+                    "type": "string"
+                },
+                "typ": {
+                    "type": "integer"
+                },
+                "uuid": {
+                    "type": "string"
+                }
+            }
+        },
         "api.AuditConnForm": {
             "type": "object",
             "properties": {
                 "action": {
+                    "type": "string"
+                },
+                "conn_audit_ref": {
                     "type": "string"
                 },
                 "conn_id": {
@@ -1395,6 +1534,12 @@ const docTemplateapi = `{
                     "type": "string"
                 },
                 "ip": {
+                    "type": "string"
+                },
+                "nonce": {
+                    "type": "string"
+                },
+                "note": {
                     "type": "string"
                 },
                 "peer": {
@@ -1426,6 +1571,9 @@ const docTemplateapi = `{
                 "is_file": {
                     "type": "boolean"
                 },
+                "nonce": {
+                    "type": "string"
+                },
                 "path": {
                     "type": "string"
                 },
@@ -1436,6 +1584,17 @@ const docTemplateapi = `{
                     "type": "integer"
                 },
                 "uuid": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.AuditNoteForm": {
+            "type": "object",
+            "properties": {
+                "guid": {
+                    "type": "string"
+                },
+                "note": {
                     "type": "string"
                 }
             }
@@ -1462,6 +1621,13 @@ const docTemplateapi = `{
             "properties": {
                 "autoLogin": {
                     "type": "boolean"
+                },
+                "captcha": {
+                    "description": "失败次数达到阈值后需要携带验证码(与 admin 登录一致), 可选字段,\nrustdesk 客户端不支持验证码时, 该 IP/账号会等待窗口期过后才能继续登录",
+                    "type": "string"
+                },
+                "captcha_id": {
+                    "type": "string"
                 },
                 "deviceInfo": {
                     "$ref": "#/definitions/api.DeviceInfoInLogin"
@@ -1539,6 +1705,12 @@ const docTemplateapi = `{
         "api.UserPayload": {
             "type": "object",
             "properties": {
+                "avatar": {
+                    "type": "string"
+                },
+                "display_name": {
+                    "type": "string"
+                },
                 "email": {
                     "type": "string"
                 },
