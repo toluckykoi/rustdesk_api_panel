@@ -1,0 +1,3 @@
+[submodule "resources/rustdesk_api_web"]
+	path = resources/rustdesk_api_web
+	url = git@gitee.com:rustdesk_api/rustdesk_api_web.git

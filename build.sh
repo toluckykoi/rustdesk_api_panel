@@ -14,11 +14,15 @@ go env -w CGO_ENABLED=1
 go env -w GOOS=linux
 go env -w GOARCH=${GOARCH}
 
-# ========== 1. Build frontend (rustdesk-api-web) ==========
-if [ -f "resources/rustdesk-api-web/package.json" ]; then
+# ========== 0. Tidy go modules ==========
+echo "[0/3] Running go mod tidy..."
+go mod tidy
+
+# ========== 1. Build frontend (rustdesk_api_web submodule) ==========
+if [ -f "resources/rustdesk_api_web/package.json" ]; then
     echo "[1/3] Building frontend..."
     (
-        cd resources/rustdesk-api-web || exit 1
+        cd resources/rustdesk_api_web || exit 1
         if [ ! -d "node_modules" ]; then
             echo "Installing frontend dependencies..."
             npm install --registry=https://registry.npmmirror.com
@@ -27,9 +31,9 @@ if [ -f "resources/rustdesk-api-web/package.json" ]; then
     )
     echo "Copying frontend dist to resources/admin..."
     rm -rf resources/admin
-    cp -ar resources/rustdesk-api-web/dist resources/admin
+    cp -ar resources/rustdesk_api_web/dist resources/admin
 else
-    echo "[warn] resources/rustdesk-api-web not found, skip frontend build, use existing resources/admin"
+    echo "[warn] resources/rustdesk_api_web not found (did you run 'git submodule update --init --recursive'?), skip frontend build, use existing resources/admin"
 fi
 
 # ========== 2. Generate Swagger documentation ==========
@@ -54,7 +58,7 @@ go build -o release/apimain cmd/apimain.go
 
 # Copy resource files to the release directory (exclude frontend source dir to keep node_modules out)
 cp -ar resources release/
-rm -rf release/resources/rustdesk-api-web
+rm -rf release/resources/rustdesk_api_web
 cp -ar docs release/
 cp -ar conf release/
 

@@ -117,8 +117,13 @@ RUSTDESK_API_GIN_RESOURCES_PATH=/opt/rustdesk-api/resources \
 
 ### Option 3: Build from source
 
+The admin frontend lives in the **git submodule** `resources/rustdesk_api_web/`; make sure it is fetched when cloning:
+
 ```bash
-git clone git@gitee.com:toluckykoi/rustdesk_api_panel.git
+git clone --recurse-submodules git@gitee.com:toluckykoi/rustdesk_api_panel.git
+# Or, if you already cloned the repository:
+git submodule update --init --recursive
+
 cd rustdesk_api_panel
 
 go mod tidy
@@ -126,16 +131,7 @@ go mod tidy
 go install github.com/swaggo/swag/cmd/swag@latest
 ```
 
-Build the admin frontend (it lives in a separate repository):
-
-```bash
-cd resources
-mkdir -p admin
-git clone https://github.com/lejianwen/rustdesk-api-web
-cd rustdesk-api-web
-npm install && npm run build
-cp -ar dist/* ../admin/
-```
+Then run `./build.sh` (Linux) or `build.bat` (Windows). The script builds the frontend from the submodule automatically and copies the output to `resources/admin/` — no manual steps required.
 
 Build and run:
 
@@ -305,6 +301,7 @@ rustdesk_api_panel/
 ├── model/                  # GORM models (users, peers, address books, audit …)
 ├── service/                # Business logic
 ├── resources/              # Static assets (web client, i18n, templates, version)
+│   └── rustdesk_api_web/   # Admin frontend (git submodule, built output goes to resources/admin)
 ├── docs/                   # Swagger output and README screenshots
 ├── debian/                 # deb packaging scripts
 ├── systemd/                # systemd unit
@@ -329,6 +326,9 @@ A: Upstream removed webclient2 assets after a DMCA complaint. This repository fo
 
 **Q: Will upgrading lose my data?**
 A: No. The database lives in `data/` (`data/rustdeskapi.db` for SQLite). Upgrades replace the binary and static assets only; keep `data/` and `conf/`.
+
+**Q: The frontend was not built when compiling from source.**
+A: The admin frontend lives in the git submodule `resources/rustdesk_api_web/`. If the submodule was not fetched, that directory is empty and `build.sh` / `build.bat` skip the frontend build. Run `git submodule update --init --recursive` before building.
 
 ## 🤝 Contributing
 

@@ -7,10 +7,14 @@ go env -w CGO_ENABLED=1
 go env -w GOOS=windows
 go env -w GOARCH=amd64
 
-rem ========== 1. build frontend (rustdesk-api-web) ==========
-if exist resources\rustdesk-api-web\package.json (
+rem ========== 0. tidy go modules ==========
+echo [0/3] Running go mod tidy...
+go mod tidy || goto :err
+
+rem ========== 1. build frontend (rustdesk_api_web submodule) ==========
+if exist resources\rustdesk_api_web\package.json (
     echo [1/3] Building frontend...
-    pushd resources\rustdesk-api-web
+    pushd resources\rustdesk_api_web
     if not exist node_modules (
         echo Installing frontend dependencies...
         call npm install --registry=https://registry.npmmirror.com || goto :err
@@ -19,9 +23,9 @@ if exist resources\rustdesk-api-web\package.json (
     popd
     echo Copying frontend dist to resources\admin...
     if exist resources\admin rmdir /s /q resources\admin
-    xcopy resources\rustdesk-api-web\dist resources\admin /E /I /Y || goto :err
+    xcopy resources\rustdesk_api_web\dist resources\admin /E /I /Y || goto :err
 ) else (
-    echo [warn] resources\rustdesk-api-web not found, skip frontend build, use existing resources\admin
+    echo [warn] resources\rustdesk_api_web not found, skip frontend build, use existing resources\admin
 )
 
 rem ========== 2. swagger docs ==========
@@ -36,7 +40,7 @@ go build -o release/apimain.exe cmd/apimain.go || goto :err
 rem ========== copy to release ==========
 xcopy resources release\resources /E /I /Y || goto :err
 rem 删除前端源码目录，避免把 node_modules 打进 release
-if exist release\resources\rustdesk-api-web rmdir /s /q release\resources\rustdesk-api-web
+if exist release\resources\rustdesk_api_web rmdir /s /q release\resources\rustdesk_api_web
 xcopy docs release\docs /E /I /Y
 xcopy conf release\conf /E /I /Y
 mkdir release\runtime

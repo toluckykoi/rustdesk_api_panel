@@ -117,8 +117,13 @@ RUSTDESK_API_GIN_RESOURCES_PATH=/opt/rustdesk-api/resources \
 
 ### 方式三：源码编译
 
+管理后台前端以 **git 子模块** 形式存放在 `resources/rustdesk_api_web/`，克隆时请一并拉取：
+
 ```bash
-git clone git@gitee.com:toluckykoi/rustdesk_api_panel.git
+git clone --recurse-submodules git@gitee.com:toluckykoi/rustdesk_api_panel.git
+# 如果已经克隆过，补拉子模块：
+git submodule update --init --recursive
+
 cd rustdesk_api_panel
 
 go mod tidy
@@ -126,16 +131,7 @@ go mod tidy
 go install github.com/swaggo/swag/cmd/swag@latest
 ```
 
-编译管理后台前端（前端在独立仓库）：
-
-```bash
-cd resources
-mkdir -p admin
-git clone https://github.com/lejianwen/rustdesk-api-web
-cd rustdesk-api-web
-npm install && npm run build
-cp -ar dist/* ../admin/
-```
+然后执行 `./build.sh`（Linux）或 `build.bat`（Windows），脚本会自动编译子模块中的前端，并把产物复制到 `resources/admin/`，无需手动操作。
 
 编译并运行：
 
@@ -305,6 +301,7 @@ rustdesk_api_panel/
 ├── model/                  # GORM 数据模型（用户、Peer、地址簿、审计…）
 ├── service/                # 业务逻辑层
 ├── resources/              # 静态资源（web client、i18n、模板、版本号）
+│   └── rustdesk_api_web/   # 管理后台前端（git 子模块，构建产物输出到 resources/admin）
 ├── docs/                   # Swagger 产物与 README 截图
 ├── debian/                 # deb 打包脚本
 ├── systemd/                # systemd unit
@@ -329,6 +326,9 @@ A：上游因 DMCA 投诉移除了 webclient2 相关资源，本仓库同步了�
 
 **Q：升级后数据会丢吗？**
 A：不会。数据库位于 `data/`（SQLite 为 `data/rustdeskapi.db`），升级只替换二进制与静态资源，注意保留 `data/` 与 `conf/`。
+
+**Q：源码编译时前端没有构建？**
+A：管理后台前端位于 git 子模块 `resources/rustdesk_api_web/`。如果克隆时没有拉取子模块，该目录为空，`build.sh` / `build.bat` 会跳过前端编译。执行 `git submodule update --init --recursive` 补拉后再编译。
 
 ## 🤝 贡献指南
 
