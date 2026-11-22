@@ -118,7 +118,7 @@ func (os *OauthService) DeleteOauthCache(key string) {
 // 与缓存中的 OauthCacheItem.BindToken 配对校验
 const OauthBindCookieName = "oauth_bind_tk"
 
-// SetOauthBindCookie 在登录→绑定跳转时下发一次性绑定令牌(HttpOnly, SameSite=Lax),
+// SetOauthBindCookie 在登录→绑定跳转时下发一次性绑定令牌(HttpOnly, SameSite=Lax, Secure),
 // 确保只有完成第三方回调的同一浏览器能调用 bindConfirm(防止钓鱼绑定)
 func SetOauthBindCookie(c *gin.Context, token string, maxAge int) {
 	http.SetCookie(c.Writer, &http.Cookie{
@@ -127,12 +127,14 @@ func SetOauthBindCookie(c *gin.Context, token string, maxAge int) {
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
+		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
 
 func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonce, url string) {
-	state = utils.RandomString(10) + strconv.FormatInt(time.Now().Unix(), 10)
+	// state 至少 32 字符随机熵, 防止暴力猜测
+	state = utils.RandomString(32) + strconv.FormatInt(time.Now().Unix(), 10)
 	verifier = ""
 	nonce = ""
 	if op == model.OauthTypeWebauth {
@@ -144,7 +146,7 @@ func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonc
 	if err == nil {
 		extras := make([]oauth2.AuthCodeOption, 0, 3)
 
-		nonce = utils.RandomString(10)
+		nonce = utils.RandomString(32)
 		extras = append(extras, oauth2.SetAuthURLParam("nonce", nonce))
 
 		if oauthInfo.PkceEnable != nil && *oauthInfo.PkceEnable {

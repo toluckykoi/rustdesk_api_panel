@@ -6,6 +6,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 	"strconv"
 	"time"
@@ -100,22 +101,22 @@ func (ct *Peer) List(c *gin.Context) {
 			tx.Where("last_online_time > ?", lt)
 		}
 		if query.Id != "" {
-			tx.Where("id like ?", "%"+query.Id+"%")
+			tx.Where("id like ?", "%"+utils.EscapeLike(query.Id)+"%")
 		}
 		if query.Hostname != "" {
-			tx.Where("hostname like ?", "%"+query.Hostname+"%")
+			tx.Where("hostname like ?", "%"+utils.EscapeLike(query.Hostname)+"%")
 		}
 		if query.Uuids != "" {
 			tx.Where("uuid in (?)", query.Uuids)
 		}
 		if query.Username != "" {
-			tx.Where("username like ?", "%"+query.Username+"%")
+			tx.Where("username like ?", "%"+utils.EscapeLike(query.Username)+"%")
 		}
 		if query.Ip != "" {
-			tx.Where("last_online_ip like ?", "%"+query.Ip+"%")
+			tx.Where("last_online_ip like ?", "%"+utils.EscapeLike(query.Ip)+"%")
 		}
 		if query.Alias != "" {
-			tx.Where("alias like ?", "%"+query.Alias+"%")
+			tx.Where("alias like ?", "%"+utils.EscapeLike(query.Alias)+"%")
 		}
 	})
 	response.Success(c, res)

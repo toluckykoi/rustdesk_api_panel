@@ -8,7 +8,6 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/middleware"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
-	"net/http"
 )
 
 func ApiInit(g *gin.Engine) {
@@ -117,8 +116,8 @@ func ApiInit(g *gin.Engine) {
 	}
 
 	PersonalRoutes(frg)
-	//访问静态文件
-	g.StaticFS("/upload", http.Dir(global.Config.Gin.ResourcesPath+"/public/upload"))
+	// 上传目录不对外提供静态访问: /upload 路由未认证且与上传写入目录(resources/upload)错位, 存在目录遍历与越权读取风险, 已移除
+	_ = g
 }
 
 func PersonalRoutes(frg *gin.RouterGroup) {

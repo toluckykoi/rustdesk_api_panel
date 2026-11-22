@@ -2,6 +2,7 @@ package service
 
 import (
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -13,6 +14,13 @@ var version = ""
 var startTime = ""
 var once = &sync.Once{}
 
+// SetBuildVersion 注入构建期版本号(由 main 包通过 ldflags -X 传入), 优先级高于 resources/version 文件
+func SetBuildVersion(v string) {
+	if strings.TrimSpace(v) != "" {
+		version = strings.TrimSpace(v)
+	}
+}
+
 func (a *AppService) GetAppVersion() string {
 	if version != "" {
 		return version
@@ -22,7 +30,7 @@ func (a *AppService) GetAppVersion() string {
 		if err != nil {
 			return
 		}
-		version = string(v)
+		version = strings.TrimSpace(string(v))
 
 	})
 	return version

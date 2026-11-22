@@ -1,11 +1,12 @@
 @echo off
 setlocal
 rmdir /s /q release
-go env -w GO111MODULE=on
-go env -w GOPROXY=https://goproxy.cn,direct
-go env -w CGO_ENABLED=1
-go env -w GOOS=windows
-go env -w GOARCH=amd64
+rem 仅对本次构建生效，避免污染全局 go env
+set "GO111MODULE=on"
+set "GOPROXY=https://goproxy.cn,direct"
+set "CGO_ENABLED=1"
+if not defined GOOS set "GOOS=windows"
+if not defined GOARCH set "GOARCH=amd64"
 
 rem ========== 0. tidy go modules ==========
 echo [0/3] Running go mod tidy...
@@ -35,7 +36,10 @@ swag init -g cmd/apimain.go --output docs/admin --instanceName admin --exclude h
 
 rem ========== 3. build backend ==========
 echo [3/3] Building backend...
-go build -o release/apimain.exe cmd/apimain.go || goto :err
+rem 从 resources/version 读取版本号, 通过 ldflags 注入 main.AppVersion
+set /p APP_VERSION=<resources\version
+echo Building version: %APP_VERSION%
+go build -ldflags "-X main.AppVersion=%APP_VERSION%" -o release/apimain.exe cmd/apimain.go || goto :err
 
 rem ========== copy to release ==========
 xcopy resources release\resources /E /I /Y || goto :err

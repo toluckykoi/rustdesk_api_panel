@@ -7,12 +7,12 @@ DOCS="true"
 # Safely remove the old release directory
 rm -rf release
 
-# Set Go environment variables
-go env -w GO111MODULE=on
-go env -w GOPROXY=https://goproxy.cn,direct
-go env -w CGO_ENABLED=1
-go env -w GOOS=linux
-go env -w GOARCH=${GOARCH}
+# Set Go environment variables (process-level only, do not pollute global go env)
+export GO111MODULE=on
+export GOPROXY=https://goproxy.cn,direct
+export CGO_ENABLED=1
+export GOOS=linux
+export GOARCH
 
 # ========== 0. Tidy go modules ==========
 echo "[0/3] Running go mod tidy..."
@@ -54,7 +54,10 @@ fi
 
 # ========== 3. Compile the Go code ==========
 echo "[3/3] Building backend..."
-go build -o release/apimain cmd/apimain.go
+# 从 resources/version 读取版本号, 通过 ldflags 注入 main.AppVersion
+APP_VERSION=$(tr -d ' \r\n' < resources/version)
+echo "Building version: ${APP_VERSION}"
+go build -ldflags "-X main.AppVersion=${APP_VERSION}" -o release/apimain cmd/apimain.go
 
 # Copy resource files to the release directory (exclude frontend source dir to keep node_modules out)
 cp -ar resources release/

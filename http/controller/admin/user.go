@@ -91,7 +91,7 @@ func (ct *User) List(c *gin.Context) {
 	}
 	res := service.AllService.UserService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.Username != "" {
-			tx.Where("username like ?", "%"+query.Username+"%")
+			tx.Where("username like ?", "%"+utils.EscapeLike(query.Username)+"%")
 		}
 	})
 	response.Success(c, res)

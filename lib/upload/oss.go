@@ -17,7 +17,9 @@ import (
 	"io"
 	"io/ioutil"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -163,6 +165,16 @@ func (oc *Oss) Verify(r *http.Request) bool {
 	}
 }
 
+// isTrustedOssPubKeyHost 校验 OSS 回调携带的公钥 URL 是否属于阿里云官方域
+func isTrustedOssPubKeyHost(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return strings.HasSuffix(host, ".aliyuncs.com") || strings.HasSuffix(host, ".aliyun.com")
+}
+
 // getPublicKey : Get PublicKey bytes from Request.URL
 func getPublicKey(r *http.Request) ([]byte, error) {
 	var bytePublicKey []byte
@@ -173,7 +185,10 @@ func getPublicKey(r *http.Request) ([]byte, error) {
 		return bytePublicKey, errors.New("no x-oss-pub-key-url field in Request header ")
 	}
 	publicKeyURL, _ := base64.StdEncoding.DecodeString(publicKeyURLBase64)
-	// fmt.Printf("publicKeyURL={%s}\n", publicKeyURL)
+	// L8 SSRF 加固: 公钥地址必须为阿里云官方域名, 防止服务器向任意 URL 发起 GET
+	if !isTrustedOssPubKeyHost(string(publicKeyURL)) {
+		return bytePublicKey, errors.New("untrusted public key url host")
+	}
 	// get PublicKey Content from URL
 	responsePublicKeyURL, err := http.Get(string(publicKeyURL))
 	if err != nil {

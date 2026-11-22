@@ -2,6 +2,8 @@ package admin
 
 import (
 	"fmt"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -10,7 +12,6 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/global"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/lib/upload"
-	"os"
 )
 
 type File struct {
@@ -65,20 +66,39 @@ func (f *File) Notify(c *gin.Context) {
 // @Router /admin/file/upload [post]
 // @Security token
 func (f *File) Upload(c *gin.Context) {
-	file, _ := c.FormFile("file")
-	// 清洗文件名, 防止路径穿越(如 ../../)逃出上传目录
-	name := filepath.Base(strings.ReplaceAll(file.Filename, "\\", "/"))
-	timePath := time.Now().Format("20060102") + "/"
-	webPath := "/upload/" + timePath
-	path := global.Config.Gin.ResourcesPath + webPath
-	dst := path + name
-	err := os.MkdirAll(path, os.ModePerm)
+	// 单文件大小限制 20MB
+	const maxUploadSize = 20 << 20
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadSize)
+	file, err := c.FormFile("file")
 	if err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	// 清洗文件名, 防止路径穿越(如 ../../)逃出上传目录
+	name := filepath.Base(strings.ReplaceAll(file.Filename, "\\", "/"))
+	if name == "" || name == "." || name == ".." {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	timePath := time.Now().Format("20060102") + "/"
+	webPath := "/upload/" + timePath
+	path := filepath.Join(global.Config.Gin.ResourcesPath, webPath)
+	dst := filepath.Join(path, name)
+	// 目录权限 0750, 避免其他用户组读写
+	if err := os.MkdirAll(path, 0750); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	// 同名文件不再静默覆盖, 追加时间戳后缀
+	if _, err := os.Stat(dst); err == nil {
+		ext := filepath.Ext(name)
+		base := strings.TrimSuffix(name, ext)
+		name = base + "_" + time.Now().Format("150405") + ext
+		dst = filepath.Join(path, name)
+	}
 	// 上传文件至指定目录
-	err = c.SaveUploadedFile(file, dst)
-	if err != nil {
+	if err := c.SaveUploadedFile(file, dst); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
 	// 返回文件web地址

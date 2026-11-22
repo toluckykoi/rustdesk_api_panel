@@ -2,10 +2,12 @@ package orm
 
 import (
 	"fmt"
+	"os"
+	"time"
+
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	"time"
 )
 
 type SqliteConfig struct {
@@ -28,11 +30,14 @@ func NewSqlite(sqliteConf *SqliteConfig, logwriter logger.Writer) *gorm.DB {
 		),
 	})
 	if err != nil {
-		fmt.Println(err)
+		// 安全: 失败即退出, 避免后续空指针; 错误信息仅输出到 stdout
+		fmt.Printf("sqlite connect failed: %v\n", err)
+		os.Exit(1)
 	}
 	sqlDB, err2 := db.DB()
 	if err2 != nil {
-		fmt.Println(err2)
+		fmt.Printf("sqlite get db handle failed: %v\n", err2)
+		os.Exit(1)
 	}
 	// SetMaxIdleConns 设置空闲连接池中连接的最大数量
 	sqlDB.SetMaxIdleConns(sqliteConf.MaxIdleConns)

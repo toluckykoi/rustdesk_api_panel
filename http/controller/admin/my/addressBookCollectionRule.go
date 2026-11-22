@@ -107,14 +107,14 @@ func (abcr *AddressBookCollectionRule) CheckForm(u *model.User, t *model.Address
 			return "ItemNotFound", false
 		}
 		//非管理员不能分享给非本组织用户
-		//if tou.GroupId != u.GroupId {
-		//	return "NoAccess", false
-		//}
+		if !*u.IsAdmin && tou.GroupId != u.GroupId {
+			return "NoAccess", false
+		}
 	} else if t.Type == model.ShareAddressBookRuleTypeGroup {
 		//非管理员不能分享给其他组
-		//if t.ToId != u.GroupId {
-		//	return "NoAccess", false
-		//}
+		if !*u.IsAdmin && t.ToId != u.GroupId {
+			return "NoAccess", false
+		}
 
 		tog := service.AllService.GroupService.InfoById(t.ToId)
 		if tog.Id == 0 {

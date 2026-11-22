@@ -7,6 +7,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 )
 
@@ -35,10 +36,10 @@ func (a *Audit) ConnList(c *gin.Context) {
 	}
 	res := service.AllService.AuditService.AuditConnList(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.PeerId != "" {
-			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
+			tx.Where("peer_id like ?", "%"+utils.EscapeLike(query.PeerId)+"%")
 		}
 		if query.FromPeer != "" {
-			tx.Where("from_peer like ?", "%"+query.FromPeer+"%")
+			tx.Where("from_peer like ?", "%"+utils.EscapeLike(query.FromPeer)+"%")
 		}
 		tx.Order("id desc")
 	})
@@ -134,10 +135,10 @@ func (a *Audit) FileList(c *gin.Context) {
 	}
 	res := service.AllService.AuditService.AuditFileList(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.PeerId != "" {
-			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
+			tx.Where("peer_id like ?", "%"+utils.EscapeLike(query.PeerId)+"%")
 		}
 		if query.FromPeer != "" {
-			tx.Where("from_peer like ?", "%"+query.FromPeer+"%")
+			tx.Where("from_peer like ?", "%"+utils.EscapeLike(query.FromPeer)+"%")
 		}
 		tx.Order("id desc")
 	})

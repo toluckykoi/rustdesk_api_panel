@@ -93,8 +93,9 @@ type AddressBookQuery struct {
 type ShareByWebClientForm struct {
 	Id           string `json:"id" validate:"required"`
 	PasswordType string `json:"password_type" validate:"required,oneof=once fixed"` //只能是once,fixed
-	Password     string `json:"password" validate:"required"`
-	Expire       int64  `json:"expire"`
+	// Password 前端提交的 sha256(明文密码+salt) 摘要的 base64 编码, 服务端不再接触明文密码
+	Password string `json:"password" validate:"required"`
+	Expire   int64  `json:"expire"`
 }
 
 func (sbwcf ShareByWebClientForm) ToShareRecord() *model.ShareRecord {

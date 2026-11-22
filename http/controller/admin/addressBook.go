@@ -8,6 +8,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 	"strconv"
 )
@@ -173,16 +174,16 @@ func (ct *AddressBook) List(c *gin.Context) {
 			return txc.Select("id,name")
 		})
 		if query.Id != "" {
-			tx.Where("id like ?", "%"+query.Id+"%")
+			tx.Where("id like ?", "%"+utils.EscapeLike(query.Id)+"%")
 		}
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
 		if query.Username != "" {
-			tx.Where("username like ?", "%"+query.Username+"%")
+			tx.Where("username like ?", "%"+utils.EscapeLike(query.Username)+"%")
 		}
 		if query.Hostname != "" {
-			tx.Where("hostname like ?", "%"+query.Hostname+"%")
+			tx.Where("hostname like ?", "%"+utils.EscapeLike(query.Hostname)+"%")
 		}
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
 			tx.Where("collection_id = ?", query.CollectionId)
@@ -307,6 +308,12 @@ func (ct *AddressBook) ShareByWebClient(c *gin.Context) {
 	}
 	m := f.ToShareRecord()
 	m.UserId = u.Id
+	// 安全校验: 客户端提交的 Password 必须是 sha256 摘要的 base64(44 字符),
+	// 防止把明文密码直接存库; webclient v1 协议会将该哈希字节直接作为登录凭据
+	if len(m.Password) < 32 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	err := service.AllService.AddressBookService.ShareByWebClient(m)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())

@@ -18,6 +18,17 @@ type Audit struct {
 // maxAuditNoteLen 备注/告警等自由文本字段的最大长度
 const maxAuditNoteLen = 512
 
+// auditPeerExists 校验上报中的被控设备 id 是否真实存在。
+// 审计上报接口为协议性未认证接口(rustdesk 客户端部分场景不带凭据),
+// 这里以 peer 存在性校验阻断完全伪造的 peer_id 灌库/污染审计数据;
+// 已存在的 peer_id 伪造记录仍依赖 IP 限流与后续审计人工核查。
+func auditPeerExists(peerId string) bool {
+	if peerId == "" {
+		return false
+	}
+	return service.AllService.PeerService.FindById(peerId).RowId != 0
+}
+
 // truncateNote 按 rune 截断超长的备注文本
 func truncateNote(note string) string {
 	rs := []rune(note)
@@ -47,6 +58,11 @@ func (a *Audit) AuditConn(c *gin.Context) {
 	ac := af.ToAuditConn()
 	// 备注为自由文本, 限制长度防止滥用
 	af.Note = truncateNote(af.Note)
+	// 防 M4: 未认证接口拒收不存在的 peer_id, 阻断伪造审计数据灌库
+	if !auditPeerExists(af.Id) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "peer not found"})
+		return
+	}
 	if af.Action == model.AuditActionNew {
 		service.AllService.AuditService.CreateAuditConn(ac)
 	} else if af.Action == model.AuditActionClose {
@@ -144,6 +160,11 @@ func (a *Audit) AuditAlarm(c *gin.Context) {
 		return
 	}
 	af.Info = truncateNote(af.Info)
+	// 防 M4: 未认证接口拒收不存在的 peer_id
+	if !auditPeerExists(af.Id) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "peer not found"})
+		return
+	}
 	service.AllService.AuditService.CreateAuditAlarm(af.ToAuditAlarm())
 	response.Success(c, "")
 }
@@ -168,6 +189,11 @@ func (a *Audit) AuditFile(c *gin.Context) {
 	//ttt := &gin.H{}
 	//c.ShouldBindBodyWith(ttt, binding.JSON)
 	//fmt.Println(ttt)
+	// 防 M4: 未认证接口拒收不存在的 peer_id
+	if !auditPeerExists(aff.Id) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "peer not found"})
+		return
+	}
 	af := aff.ToAuditFile()
 	service.AllService.AuditService.CreateAuditFile(af)
 	response.Success(c, "")

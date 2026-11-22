@@ -68,7 +68,7 @@ ldap:
   tls-verify: true #校验ldaps证书, 生产环境必须开启
   base-dn: "dc=example,dc=com"
   bind-dn: "cn=admin,dc=example,dc=com"
-  bind-password: "password"
+  bind-password: "" # 安全: 启用 LDAP 时务必在此或环境变量中填入真实 bind 凭据, 不要使用弱示例值
 
   user:
     base-dn: "ou=users,dc=example,dc=com"

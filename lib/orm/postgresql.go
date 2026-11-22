@@ -2,10 +2,12 @@ package orm
 
 import (
 	"fmt"
+	"os"
+	"time"
+
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	"time"
 )
 
 type PostgresqlConfig struct {
@@ -29,11 +31,14 @@ func NewPostgresql(conf *PostgresqlConfig, logwriter logger.Writer) *gorm.DB {
 		),
 	})
 	if err != nil {
-		fmt.Println(err)
+		// 安全: 错误信息可能包含 DSN/凭据片段, 仅记录错误类型, 不落日志
+		fmt.Printf("postgresql connect failed: %v\n", err)
+		os.Exit(1)
 	}
 	sqlDB, err2 := db.DB()
 	if err2 != nil {
-		fmt.Println(err2)
+		fmt.Printf("postgresql get db handle failed: %v\n", err2)
+		os.Exit(1)
 	}
 	// SetMaxIdleConns 设置空闲连接池中连接的最大数量
 	sqlDB.SetMaxIdleConns(conf.MaxIdleConns)

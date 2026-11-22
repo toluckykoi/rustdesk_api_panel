@@ -5685,6 +5685,7 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "password": {
+                    "description": "Password 前端提交的 sha256(明文密码+salt) 摘要的 base64 编码, 服务端不再接触明文密码",
                     "type": "string"
                 },
                 "password_type": {
@@ -6567,6 +6568,7 @@ const docTemplateadmin = `{
                     "type": "integer"
                 },
                 "token": {
+                    "description": "Token 存储的是 token 的 sha256 摘要(hex), 明文 token 不落库, 防止数据库泄露即会话全失守",
                     "type": "string"
                 },
                 "updated_at": {

@@ -149,15 +149,17 @@ go run cmd/apimain.go
 
 ### 首次登录
 
-打开 `http://<your server[:port]>/_admin/`，用户名为 `admin`，密码在首次启动时随机生成并打印在控制台日志中：
+打开 `http://<your server[:port]>/_admin/`，用户名为 `admin`，密码在首次启动时随机生成并**仅打印在控制台 stdout**（不写入持久化日志文件）：
 
 ```
-Admin Password Is: xxxxxxxx
+Admin Password Is: xxxxxxxxxxxxxxxx
 ```
 
 ![初始化管理员密码](./docs/init_admin_pwd.png)
 
-忘记密码时用 CLI 重置：
+> 安全提示：初始密码只在首次建库时生成一次，请立即登录并修改；日志采集系统不会记录该密码。
+
+忘记密码时用 CLI 重置（新密码长度需 ≥ 8 且不能为常见弱密码）：
 
 ```bash
 ./apimain reset-admin-pwd <new-pwd>
@@ -329,6 +331,34 @@ A：不会。数据库位于 `data/`（SQLite 为 `data/rustdeskapi.db`），升
 
 **Q：源码编译时前端没有构建？**
 A：管理后台前端位于 git 子模块 `resources/rustdesk_api_web/`。如果克隆时没有拉取子模块，该目录为空，`build.sh` / `build.bat` 会跳过前端编译。执行 `git submodule update --init --recursive` 补拉后再编译。
+
+## 🔐 安全说明
+
+### 安全加固内容
+
+本项目相对上游做了以下安全加固（详见代码注释）：
+
+- **凭证存储**：登录 token（`user_tokens.token`）与 Web 端分享密码（`share_records.password`）均只存 SHA-256 摘要，数据库泄露不再直接等同于会话/密码泄露。
+- **初始管理员密码**：仅在首次初始化时输出到 stdout（不写入持久化日志文件），长度提升至 16 位随机字符。
+- **分享规则权限**：普通用户创建地址簿分享规则时，强制校验目标组/用户属于本组织。
+- **审计上报接口**：`/api/audit/conn|file|alarm` 虽为协议性未认证接口，但会校验 `peer_id` 真实存在，阻断伪造数据灌库。
+- **文件上传**：限制 20MB、文件名清洗、目录权限 0750、同名文件追加时间戳，且不再提供未认证的 `/upload` 静态访问。
+- **LIKE 查询**：所有模糊查询对 `%`、`_`、`\` 做转义，防止通配符注入放大结果集。
+- **配置 JS 注入**：`/admin/config.js` 对 `api-server`、`ws-host` 做 JS 字符串转义，防止配置值注入 XSS。
+- **OAuth**：绑定 Cookie 增加 `Secure` 属性，state/nonce 熵提升至 32 字符。
+- **OSS 回调**：公钥 URL 白名单限定阿里云官方域名（当前该路由未启用，属预防性加固）。
+- **CLI 重置密码**：`reset-admin-pwd` / `reset-pwd` 拒绝弱密码（长度 ≥ 8，拒绝常见默认密码）。
+
+### 升级注意事项（破坏性变更）
+
+- **token 哈希化**：升级后所有已登录会话（包括 RustDesk 客户端保存的 token）将失效，需重新登录。请提前通知用户。
+- **分享密码哈希化**：升级前创建的 fixed 类型分享记录中若存有旧格式明文密码，将无法再匹配（哈希长度校验不通过），建议升级后重新创建分享。
+
+### 部署限制
+
+- 登录限流、IP 封禁与 OAuth state 缓存目前为**进程内存态**，仅支持**单实例部署**。多副本/负载均衡场景下限流与封禁会因状态分散而失效，请勿水平扩容 API 进程；如需多实例，需先将限流/缓存迁移到 Redis 等共享存储。
+- Docker 示例中的 `RUSTDESK_API_RUSTDESK_KEY=changeme-please-use-strong-random-key` 仅为占位符，上线前务必改为与 hbbs/hbbr 一致的强随机密钥。
+- 日志文件（`runtime/log.txt`）不含明文密码，但可能包含用户名、设备 ID 等信息，请按敏感日志妥善管理权限。
 
 ## 🤝 贡献指南
 

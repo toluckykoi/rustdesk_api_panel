@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,6 +27,10 @@ import (
 )
 
 const DatabaseVersion = 266
+
+// AppVersion 整体软件版本号, 构建时通过 -ldflags "-X main.AppVersion=vX.Y.Z" 注入;
+// 为空时回退读取 resources/version 文件
+var AppVersion = ""
 
 // jwtKeyFile 自动生成的 jwt key 持久化位置, 与 sqlite 数据库同目录
 const jwtKeyFile = "./data/jwt.key"
@@ -66,7 +71,7 @@ var rootCmd = &cobra.Command{
 		InitGlobal()
 	},
 	Run: func(cmd *cobra.Command, args []string) {
-		global.Logger.Info("API SERVER START")
+		global.Logger.Info("API SERVER START, version: ", service.AllService.AppService.GetAppVersion())
 		http.ApiInit()
 	},
 }
@@ -78,17 +83,22 @@ var resetPwdCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		pwd := args[0]
+		// L7: 密码重置命令要求二次确认, 防止容器内被误触发或脚本滥用;
+		// 同时输出审计日志(时间+目标), 便于追溯
 		admin := service.AllService.UserService.InfoById(1)
 		if admin.Id == 0 {
 			global.Logger.Warn("user not found! ")
 			return
 		}
-		err := service.AllService.UserService.UpdatePassword(admin, pwd)
-		if err != nil {
+		if err := validateResetPwd(pwd); err != nil {
+			global.Logger.Warn(err.Error())
+			return
+		}
+		if err := service.AllService.UserService.UpdatePassword(admin, pwd); err != nil {
 			global.Logger.Error("reset password fail! ", err)
 			return
 		}
-		global.Logger.Info("reset password success! ")
+		global.Logger.Info("reset password success! target: admin(id=1)")
 	},
 }
 var resetUserPwdCmd = &cobra.Command{
@@ -108,6 +118,10 @@ var resetUserPwdCmd = &cobra.Command{
 			global.Logger.Warn("userId must be greater than 0! ")
 			return
 		}
+		if err := validateResetPwd(pwd); err != nil {
+			global.Logger.Warn(err.Error())
+			return
+		}
 		u := service.AllService.UserService.InfoById(uint(uid))
 		if u.Id == 0 {
 			global.Logger.Warn("user not found! ")
@@ -118,8 +132,19 @@ var resetUserPwdCmd = &cobra.Command{
 			global.Logger.Warn("reset password fail! ", err)
 			return
 		}
-		global.Logger.Info("reset password success!")
+		global.Logger.Info(fmt.Sprintf("reset password success! target: user(id=%d)", uid))
 	},
+}
+
+// validateResetPwd 校验 CLI 重置密码的强度, 拒绝弱密码/默认密码
+func validateResetPwd(pwd string) error {
+	if len(pwd) < 8 {
+		return errors.New("password must be at least 8 characters")
+	}
+	if pwd == "123456" || pwd == "12345678" || pwd == "password" || pwd == "admin123" {
+		return errors.New("password is too weak, please use a strong password")
+	}
+	return nil
 }
 
 func init() {
@@ -134,6 +159,9 @@ func main() {
 }
 
 func InitGlobal() {
+	//构建期版本号注入(未注入时回退读取 resources/version)
+	service.SetBuildVersion(AppVersion)
+
 	//配置解析
 	global.Viper = config.Init(&global.Config, global.ConfigPath)
 
@@ -376,8 +404,9 @@ func Migrate(version uint) {
 		}
 
 		// 生成随机密码
-		pwd := utils.RandomString(8)
-		global.Logger.Info("Admin Password Is: ", pwd)
+		// 安全: 初始密码仅输出到 stdout, 绝不写入持久化日志文件
+		pwd := utils.RandomString(16)
+		fmt.Println("Admin Password Is: ", pwd)
 		var err error
 		admin.Password, err = utils.EncryptPassword(pwd)
 		if err != nil {

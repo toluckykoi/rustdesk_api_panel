@@ -73,10 +73,11 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 }
 
 // InfoByAccesstoken 根据accesstoken取用户信息
+// 安全: user_tokens.token 存储的是 sha256 摘要, 这里对传入 token 先哈希再查询
 func (us *UserService) InfoByAccessToken(token string) (*model.User, *model.UserToken) {
 	u := &model.User{}
 	ut := &model.UserToken{}
-	DB.Where("token = ?", token).First(ut)
+	DB.Where("token = ?", utils.HashToken(token)).First(ut)
 	if ut.Id == 0 {
 		return u, ut
 	}
@@ -97,11 +98,12 @@ func (us *UserService) GenerateToken(u *model.User) string {
 }
 
 // Login 登录
+// 安全: 数据库只保存 token 的 sha256 摘要, 明文 token 仅在登录响应中返回一次
 func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserToken {
 	token := us.GenerateToken(u)
 	ut := &model.UserToken{
 		UserId:     u.Id,
-		Token:      token,
+		Token:      utils.HashToken(token),
 		DeviceUuid: llog.Uuid,
 		DeviceId:   llog.DeviceId,
 		ExpiredAt:  us.UserTokenExpireTimestamp(),
@@ -186,10 +188,10 @@ func (us *UserService) Create(u *model.User) error {
 	return res
 }
 
-// GetUuidByToken 根据token和user取uuid
+// GetUuidByToken 根据token和user取uuid(token 以 sha256 摘要匹配)
 func (us *UserService) GetUuidByToken(u *model.User, token string) string {
 	ut := &model.UserToken{}
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).First(ut).Error
+	err := DB.Where("user_id = ? and token = ?", u.Id, utils.HashToken(token)).First(ut).Error
 	if err != nil {
 		return ""
 	}
@@ -199,7 +201,7 @@ func (us *UserService) GetUuidByToken(u *model.User, token string) string {
 // Logout 退出登录 -> 删除token, 解绑uuid
 func (us *UserService) Logout(u *model.User, token string) error {
 	uuid := us.GetUuidByToken(u, token)
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
+	err := DB.Where("user_id = ? and token = ?", u.Id, utils.HashToken(token)).Delete(&model.UserToken{}).Error
 	if err != nil {
 		return err
 	}

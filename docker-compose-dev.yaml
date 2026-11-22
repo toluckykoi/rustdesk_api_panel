@@ -14,7 +14,8 @@ services:
       - RUSTDESK_API_RUSTDESK_ID_SERVER=192.168.1.66:21116
       - RUSTDESK_API_RUSTDESK_RELAY_SERVER=192.168.1.66:21117
       - RUSTDESK_API_RUSTDESK_API_SERVER=http://127.0.0.1:21114
-      - RUSTDESK_API_RUSTDESK_KEY=123456789
+      # 安全: 请务必修改为强随机密钥(与 hbbs/hbbr 的 key 一致), 严禁使用弱示例值上线
+      - RUSTDESK_API_RUSTDESK_KEY=changeme-please-use-strong-random-key
     ports:
       - 21114:21114
     volumes:

@@ -7,6 +7,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 )
 
@@ -39,14 +40,14 @@ func (ct *AddressBook) List(c *gin.Context) {
 			return txc.Select("id,name")
 		})
 		if query.Id != "" {
-			tx.Where("id like ?", "%"+query.Id+"%")
+			tx.Where("id like ?", "%"+utils.EscapeLike(query.Id)+"%")
 		}
 		tx.Where("user_id = ?", query.UserId)
 		if query.Username != "" {
-			tx.Where("username like ?", "%"+query.Username+"%")
+			tx.Where("username like ?", "%"+utils.EscapeLike(query.Username)+"%")
 		}
 		if query.Hostname != "" {
-			tx.Where("hostname like ?", "%"+query.Hostname+"%")
+			tx.Where("hostname like ?", "%"+utils.EscapeLike(query.Hostname)+"%")
 		}
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
 			tx.Where("collection_id = ?", query.CollectionId)
