@@ -34,7 +34,8 @@ func ApiInit(g *gin.Engine) {
 		l := &api.Login{}
 		// 如果返回oidc则可以通过oidc登录
 		frg.GET("/login-options", l.LoginOptions)
-		frg.POST("/login", l.Login)
+		// 登录会执行 bcrypt/LDAP, 未认证接口按 IP 限流降低口令爆破与 CPU 消耗
+		frg.POST("/login", middleware.IPRateLimit(60), l.Login)
 
 	}
 
@@ -48,20 +49,22 @@ func ApiInit(g *gin.Engine) {
 		// 轮询兑换端点限流(桌面客户端轮询频率约 30/min, 120/min 足够正常使用)
 		frg.GET("/oidc/auth-query", middleware.IPRateLimit(120), o.OidcAuthQuery)
 		//api/oauth/callback
-		frg.GET("/oauth/callback", o.OauthCallback)
-		frg.GET("/oauth/login", o.OauthCallback)
-		frg.GET("/oauth/msg", o.Message)
+		// 回调会同步请求外部 IdP, 未认证接口按 IP 限流, 防止被当作出站请求放大器
+		oauthCallbackLimit := middleware.IPRateLimit(60)
+		frg.GET("/oauth/callback", oauthCallbackLimit, o.OauthCallback)
+		frg.GET("/oauth/login", oauthCallbackLimit, o.OauthCallback)
+		frg.GET("/oauth/msg", middleware.IPRateLimit(120), o.Message)
 
-		frg.GET("/oidc/callback", o.OauthCallback)
-		frg.GET("/oidc/login", o.OauthCallback)
-		frg.GET("/oidc/msg", o.Message)
+		frg.GET("/oidc/callback", oauthCallbackLimit, o.OauthCallback)
+		frg.GET("/oidc/login", oauthCallbackLimit, o.OauthCallback)
+		frg.GET("/oidc/msg", middleware.IPRateLimit(120), o.Message)
 	}
 	{
 		pe := &api.Peer{}
 		//提交系统信息(未认证协议接口, 按 IP 限流防止伪造设备档案灌库)
 		sysinfoLimit := middleware.IPRateLimit(300)
 		frg.POST("/sysinfo", sysinfoLimit, pe.SysInfo)
-		frg.POST("/sysinfo_ver", pe.SysInfoVer)
+		frg.POST("/sysinfo_ver", sysinfoLimit, pe.SysInfoVer)
 	}
 
 	if global.Config.App.WebClient == 1 {

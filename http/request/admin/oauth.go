@@ -5,26 +5,26 @@ import (
 )
 
 type BindOauthForm struct {
-	Op string `json:"op" binding:"required"`
+	Op string `json:"op" binding:"required" validate:"required,lte=32"`
 }
 
 type OauthConfirmForm struct {
 	Code string `json:"code" binding:"required"`
 }
 type UnBindOauthForm struct {
-	Op string `json:"op" binding:"required"`
+	Op string `json:"op" binding:"required" validate:"required,lte=32"`
 }
 type OauthForm struct {
 	Id           uint   `json:"id"`
-	Op           string `json:"op" validate:"omitempty"`
-	OauthType    string `json:"oauth_type" validate:"required"`
-	Issuer       string `json:"issuer" validate:"omitempty,url"`
-	Scopes       string `json:"scopes" validate:"omitempty"`
-	ClientId     string `json:"client_id" validate:"required"`
-	ClientSecret string `json:"client_secret" validate:"required"`
+	Op           string `json:"op" validate:"omitempty,lte=32"`
+	OauthType    string `json:"oauth_type" validate:"required,lte=32"`
+	Issuer       string `json:"issuer" validate:"omitempty,url,lte=512"`
+	Scopes       string `json:"scopes" validate:"omitempty,lte=512"`
+	ClientId     string `json:"client_id" validate:"required,lte=255"`
+	ClientSecret string `json:"client_secret" validate:"required,lte=512"`
 	AutoRegister *bool  `json:"auto_register"`
 	PkceEnable   *bool  `json:"pkce_enable"`
-	PkceMethod   string `json:"pkce_method"`
+	PkceMethod   string `json:"pkce_method" validate:"omitempty,lte=16"`
 }
 
 func (of *OauthForm) ToOauth() *model.Oauth {

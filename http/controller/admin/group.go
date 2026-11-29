@@ -148,6 +148,16 @@ func (ct *Group) Delete(c *gin.Context) {
 	}
 	u := service.AllService.GroupService.InfoById(f.Id)
 	if u.Id > 0 {
+		// 默认分组是注册/LDAP 用户的兜底分组, 删除后新用户无法归属
+		if u.Id == 1 {
+			response.Fail(c, 101, response.TranslateMsg(c, "DefaultGroupCannotDelete"))
+			return
+		}
+		// 组内仍有用户时禁止删除, 避免用户 group_id 悬空
+		if len(service.AllService.UserService.ListIdAndNameByGroupId(u.Id)) > 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "GroupHasUsers"))
+			return
+		}
 		err := service.AllService.GroupService.Delete(u)
 		if err == nil {
 			response.Success(c, nil)

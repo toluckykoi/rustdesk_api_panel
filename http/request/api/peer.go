@@ -60,6 +60,7 @@ func (pabf *PersonalAddressBookForm) ToAddressBook() *model.AddressBook {
 		Online:           pabf.Online,
 		LoginName:        pabf.LoginName,
 		SameServer:       pabf.SameServer,
+		Note:             pabf.Note,
 	}
 }
 

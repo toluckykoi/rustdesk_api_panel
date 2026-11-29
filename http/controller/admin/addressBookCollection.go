@@ -63,6 +63,10 @@ func (abc *AddressBookCollection) Create(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	if service.AllService.UserService.InfoById(f.UserId).Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
 	t := f
 	err := service.AllService.AddressBookService.CreateCollection(t)
 	if err != nil {
@@ -126,7 +130,17 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	t := f //f.ToAddressBookCollection()
+	ex := service.AllService.AddressBookService.CollectionInfoById(f.Id)
+	if ex.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	// 只允许修改名称, 集合归属用户不可变更, 否则地址簿/分享规则会与集合归属不一致
+	t := &model.AddressBookCollection{
+		IdModel: model.IdModel{Id: f.Id},
+		UserId:  ex.UserId,
+		Name:    f.Name,
+	}
 	err := service.AllService.AddressBookService.UpdateCollection(t)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())

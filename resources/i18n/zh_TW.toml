@@ -172,3 +172,13 @@ other = "註冊成功，等待管理員確認。"
 description = "請求過於頻繁，請稍後再試。"
 one = "請求過於頻繁，請稍後再試。"
 other = "請求過於頻繁，請稍後再試。"
+
+[GroupHasUsers]
+description = "Group still has users."
+one = "該分組下仍有使用者，請先將使用者移至其他分組。"
+other = "該分組下仍有使用者，請先將使用者移至其他分組。"
+
+[DefaultGroupCannotDelete]
+description = "Default group cannot be deleted."
+one = "預設分組不能刪除。"
+other = "預設分組不能刪除。"

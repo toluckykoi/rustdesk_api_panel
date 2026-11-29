@@ -62,12 +62,25 @@ func (ct *User) Create(c *gin.Context) {
 		return
 	}
 	u := f.ToUser()
+	// 目标分组必须存在, 否则用户的 group_id 会成为悬空引用
+	if u.GroupId == 0 || service.AllService.GroupService.InfoById(u.GroupId).Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	// 未指定初始密码时生成随机密码, 避免创建出空密码账号;
+	// 生成的初始密码随响应返回一次, 管理员可转交用户后要求其自行修改
+	u.Password = f.Password
+	generatedPassword := ""
+	if u.Password == "" {
+		generatedPassword = utils.RandomString(16)
+		u.Password = generatedPassword
+	}
 	err := service.AllService.UserService.Create(u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
-	response.Success(c, nil)
+	response.Success(c, gin.H{"password": generatedPassword})
 }
 
 // List 列表
@@ -124,6 +137,10 @@ func (ct *User) Update(c *gin.Context) {
 		return
 	}
 	u := f.ToUser()
+	if group := service.AllService.GroupService.InfoById(u.GroupId); group.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
 	err := service.AllService.UserService.Update(u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -216,7 +233,11 @@ func (ct *User) UpdatePassword(c *gin.Context) {
 func (ct *User) Current(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	token, _ := c.Get("token")
-	t := token.(string)
+	t, ok := token.(string)
+	if !ok || t == "" {
+		response.Fail(c, 101, response.TranslateMsg(c, "LoginFailed"))
+		return
+	}
 	responseLoginSuccess(c, u, t)
 }
 
@@ -310,36 +331,33 @@ func (ct *User) Register(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "RegisterClosed"))
 		return
 	}
-	// 注册接口未认证, 接入登录限流器: 失败记账 + 阈值后强制验证码, 防止批量建号
+	// 注册接口未认证. 这里只检查 IP 是否因登录爆破被封禁(封禁期间不允许再建号自动登录),
+	// 但不把注册失败计入登录失败次数: 否则注册表单填错几次会把同 IP 的所有用户一起封禁.
+	// 批量建号由路由上的 IPRateLimit(10/min) 限制.
 	loginLimiter := global.LoginLimiter
 	clientIp := c.ClientIP()
+	if banned, _ := loginLimiter.LoginSecurityStatus(clientIp, ""); banned {
+		response.Fail(c, 101, response.TranslateMsg(c, "LoginBanned"))
+		return
+	}
 	f := &admin.RegisterForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
-		loginLimiter.RecordFailedLogin(clientIp, f.Username)
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	// 未认证入口: 限制字段长度, 防止超长用户名/邮箱/密码撑大数据库与限流键
+	if len(f.Username) > 255 || len(f.Email) > 255 || len(f.Password) > 1024 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
-		loginLimiter.RecordFailedLogin(clientIp, f.Username)
 		response.Fail(c, 101, errList[0])
 		return
 	}
 	if f.Password != f.ConfirmPassword {
-		loginLimiter.RecordFailedLogin(clientIp, f.Username)
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+": confirm_password mismatch")
 		return
-	}
-	banned, needCaptcha := loginLimiter.LoginSecurityStatus(clientIp, f.Username)
-	if banned {
-		response.Fail(c, 101, response.TranslateMsg(c, "LoginBanned"))
-		return
-	}
-	if needCaptcha {
-		if f.CaptchaId == "" || f.Captcha == "" || !loginLimiter.VerifyCaptcha(f.CaptchaId, f.Captcha) {
-			response.Fail(c, 101, response.TranslateMsg(c, "CaptchaError"))
-			return
-		}
 	}
 	regStatus := model.StatusCode(global.Config.App.RegisterStatus)
 	// 注册状态可能未配置，默认启用
@@ -349,24 +367,25 @@ func (ct *User) Register(c *gin.Context) {
 
 	u := service.AllService.UserService.Register(f.Username, f.Email, f.Password, regStatus)
 	if u == nil || u.Id == 0 {
-		loginLimiter.RecordFailedLogin(clientIp, f.Username)
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
 		return
 	}
-	// 注册成功，清除登录限制
-	loginLimiter.RemoveLoginAttempts(clientIp, f.Username)
 	if regStatus == model.COMMON_STATUS_DISABLED {
 		// 需要管理员审核
 		response.Fail(c, 101, response.TranslateMsg(c, "RegisterSuccessWaitAdminConfirm"))
 		return
 	}
 	// 注册成功后自动登录
-	ut := service.AllService.UserService.Login(u, &model.LoginLog{
+	ut, token := service.AllService.UserService.Login(u, &model.LoginLog{
 		UserId: u.Id,
 		Client: model.LoginLogClientWebAdmin,
 		Uuid:   "",
 		Ip:     c.ClientIP(),
 		Type:   model.LoginLogTypeAccount,
 	})
-	responseLoginSuccess(c, u, ut.Token)
+	if ut == nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "LoginFailed"))
+		return
+	}
+	responseLoginSuccess(c, u, token)
 }

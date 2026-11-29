@@ -171,3 +171,13 @@ other = "Registro exitoso, espere la confirmación del administrador."
 description = "Demasiadas solicitudes, inténtelo de nuevo más tarde."
 one = "Demasiadas solicitudes, inténtelo de nuevo más tarde."
 other = "Demasiadas solicitudes, inténtelo de nuevo más tarde."
+
+[GroupHasUsers]
+description = "Group still has users."
+one = "El grupo todavía tiene usuarios; muévalos a otro grupo primero."
+other = "El grupo todavía tiene usuarios; muévalos a otro grupo primero."
+
+[DefaultGroupCannotDelete]
+description = "Default group cannot be deleted."
+one = "El grupo predeterminado no se puede eliminar."
+other = "El grupo predeterminado no se puede eliminar."

@@ -165,14 +165,22 @@ func (oc *Oss) Verify(r *http.Request) bool {
 	}
 }
 
-// isTrustedOssPubKeyHost 校验 OSS 回调携带的公钥 URL 是否属于阿里云官方域
+// isTrustedOssPubKeyHost 校验 OSS 回调携带的公钥 URL 是否属于阿里云官方公钥域。
+// 注意不能只校验 *.aliyuncs.com: 任意用户都可以创建 OSS Bucket 并得到
+// bucket.oss-cn-xxx.aliyuncs.com 域名, 从而提供攻击者自己的公钥和签名。
 func isTrustedOssPubKeyHost(rawURL string) bool {
 	u, err := url.Parse(rawURL)
-	if err != nil {
+	if err != nil || u.User != nil {
+		return false
+	}
+	if u.Scheme != "https" {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
-	return strings.HasSuffix(host, ".aliyuncs.com") || strings.HasSuffix(host, ".aliyun.com")
+	if host != "gosspublic.alicdn.com" {
+		return false
+	}
+	return strings.HasSuffix(strings.ToLower(u.Path), ".pub")
 }
 
 // getPublicKey : Get PublicKey bytes from Request.URL
@@ -189,18 +197,25 @@ func getPublicKey(r *http.Request) ([]byte, error) {
 	if !isTrustedOssPubKeyHost(string(publicKeyURL)) {
 		return bytePublicKey, errors.New("untrusted public key url host")
 	}
-	// get PublicKey Content from URL
-	responsePublicKeyURL, err := http.Get(string(publicKeyURL))
+	// get PublicKey Content from URL (限制超时与响应大小, 防止慢响应/超大响应拖垮服务)
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		// 禁止跟随重定向: 防止受信任域上的开放重定向被用来把请求引向内网
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	responsePublicKeyURL, err := client.Get(string(publicKeyURL))
 	if err != nil {
 		fmt.Printf("Get PublicKey Content from URL failed : %s \n", err.Error())
 		return bytePublicKey, err
 	}
-	bytePublicKey, err = ioutil.ReadAll(responsePublicKeyURL.Body)
+	defer responsePublicKeyURL.Body.Close()
+	bytePublicKey, err = ioutil.ReadAll(io.LimitReader(responsePublicKeyURL.Body, 1<<20))
 	if err != nil {
 		fmt.Printf("Read PublicKey Content from URL failed : %s \n", err.Error())
 		return bytePublicKey, err
 	}
-	defer responsePublicKeyURL.Body.Close()
 	// fmt.Printf("publicKey={%s}\n", bytePublicKey)
 	return bytePublicKey, nil
 }
@@ -272,7 +287,11 @@ func verifySignature(bytePublicKey []byte, byteMd5 []byte, authorization []byte)
 		fmt.Printf("x509.ParsePKIXPublicKey(publicKey) failed : %s \n", err.Error())
 		return false
 	}
-	pub := pubInterface.(*rsa.PublicKey)
+	pub, ok := pubInterface.(*rsa.PublicKey)
+	if !ok {
+		fmt.Printf("public key is not RSA")
+		return false
+	}
 
 	errorVerifyPKCS1v15 := rsa.VerifyPKCS1v15(pub, crypto.MD5, byteMd5, authorization)
 	if errorVerifyPKCS1v15 != nil {

@@ -9,6 +9,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -107,7 +108,11 @@ func (ct *Peer) List(c *gin.Context) {
 			tx.Where("hostname like ?", "%"+utils.EscapeLike(query.Hostname)+"%")
 		}
 		if query.Uuids != "" {
-			tx.Where("uuid in (?)", query.Uuids)
+			uuids := strings.Split(query.Uuids, ",")
+			if len(uuids) > 1000 {
+				uuids = uuids[:1000]
+			}
+			tx.Where("uuid in (?)", uuids)
 		}
 		if query.Username != "" {
 			tx.Where("username like ?", "%"+utils.EscapeLike(query.Username)+"%")
@@ -149,7 +154,7 @@ func (ct *Peer) Update(c *gin.Context) {
 		return
 	}
 	u := f.ToPeer()
-	err := service.AllService.PeerService.Update(u)
+	err := service.AllService.PeerService.UpdateAdmin(u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -210,7 +215,7 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	if len(f.RowIds) == 0 {
+	if len(f.RowIds) == 0 || len(f.RowIds) > 10000 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
@@ -228,9 +233,15 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	if len(f.Ids) == 0 {
+	if len(f.Ids) == 0 || len(f.Ids) > 10000 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
+	}
+	for _, id := range f.Ids {
+		if id == "" || len(id) > 64 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 	}
 	res := service.AllService.PeerService.List(1, 99999, func(tx *gorm.DB) {
 		//可以公开的情报

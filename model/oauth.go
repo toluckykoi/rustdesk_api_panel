@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const OIDC_DEFAULT_SCOPES = "openid,profile,email"
@@ -53,10 +54,11 @@ type Oauth struct {
 // Helper function to format oauth info, it's used in the update and create method
 func (oa *Oauth) FormatOauthInfo() error {
 	oauthType := strings.TrimSpace(oa.OauthType)
-	err := ValidateOauthType(oa.OauthType)
+	err := ValidateOauthType(oauthType)
 	if err != nil {
 		return err
 	}
+	oa.OauthType = oauthType
 	switch oauthType {
 	case OauthTypeGithub:
 		oa.Op = OauthTypeGithub
@@ -97,11 +99,23 @@ type OauthUser struct {
 
 func (ou *OauthUser) ToUser(user *User, overideUsername bool) {
 	if overideUsername {
-		user.Username = ou.Username
+		user.Username = truncateOauthText(ou.Username, 32)
 	}
-	user.Email = ou.Email
-	user.Nickname = ou.Name
-	user.Avatar = ou.Picture
+	// 仅写入经过 IdP 验证的邮箱, 未验证邮箱不落库, 避免污染本地账号/后续邮箱找回
+	if ou.VerifiedEmail {
+		user.Email = truncateOauthText(ou.Email, 255)
+	}
+	user.Nickname = truncateOauthText(ou.Name, 64)
+	user.Avatar = truncateOauthText(ou.Picture, 512)
+}
+
+// truncateOauthText 限制第三方返回字段长度, 防止超长 nickname/avatar 写入数据库。
+func truncateOauthText(s string, n int) string {
+	if n <= 0 || utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n])
 }
 
 type OauthUserBase struct {
@@ -165,11 +179,13 @@ type LinuxdoUser struct {
 
 func (lu *LinuxdoUser) ToOauthUser() *OauthUser {
 	return &OauthUser{
-		OpenId:        strconv.Itoa(lu.Id),
-		Name:          lu.Name,
-		Username:      strings.ToLower(lu.Username),
-		Email:         lu.Email,
-		VerifiedEmail: true, // linux.do 用户邮箱默认已验证
+		OpenId:   strconv.Itoa(lu.Id),
+		Name:     lu.Name,
+		Username: strings.ToLower(lu.Username),
+		Email:    lu.Email,
+		// linux.do 返回的用户信息不含 email_verified 字段, 不能假定邮箱已验证,
+		// 否则其任意用户填入他人邮箱即可按邮箱关联本地账号
+		VerifiedEmail: false,
 		Picture:       lu.Avatar,
 	}
 }

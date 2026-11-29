@@ -50,14 +50,10 @@ func (ct *AddressBook) List(c *gin.Context) {
 			tx.Where("hostname like ?", "%"+utils.EscapeLike(query.Hostname)+"%")
 		}
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
-			tx.Where("collection_id = ?", query.CollectionId)
+			tx.Where("collection_id = ?", *query.CollectionId)
 		}
 	})
 
-	abCIds := make([]uint, 0)
-	for _, ab := range res.AddressBooks {
-		abCIds = append(abCIds, ab.CollectionId)
-	}
 	response.Success(c, res)
 }
 
@@ -151,6 +147,11 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	// 同一用户同一地址簿下设备 id 不可重复(编辑时可能把 id 改成另一条已存在的设备)
+	if dup := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(t.UserId, t.Id, t.CollectionId); dup.RowId > 0 && dup.RowId != t.RowId {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
+		return
+	}
 	err := service.AllService.AddressBookService.UpdateAll(t)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -219,7 +220,7 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 			return
 		}
 	}
-	if len(f.PeerIds) == 0 {
+	if len(f.PeerIds) == 0 || len(f.PeerIds) > 10000 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
@@ -233,7 +234,12 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		return
 	}
 
-	tags, _ := json.Marshal(f.Tags)
+	normalizedTags, err := service.NormalizeTags(f.Tags)
+	if err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	tags, _ := json.Marshal(normalizedTags)
 	for _, peer := range peers.Peers {
 		ab := service.AllService.AddressBookService.FromPeer(peer)
 		ab.Tags = tags
@@ -242,7 +248,10 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		if ex.RowId != 0 {
 			continue
 		}
-		service.AllService.AddressBookService.Create(ab)
+		if err := service.AllService.AddressBookService.Create(ab); err != nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			return
+		}
 	}
 	response.Success(c, nil)
 }
@@ -254,8 +263,12 @@ func (ct *AddressBook) BatchUpdateTags(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if len(f.RowIds) == 0 || len(f.RowIds) > 10000 || len(f.Tags) > 1000 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 
-	abs := service.AllService.AddressBookService.List(1, 999, func(tx *gorm.DB) {
+	abs := service.AllService.AddressBookService.List(1, 10000, func(tx *gorm.DB) {
 		tx.Where("row_id in ?", f.RowIds)
 		tx.Where("user_id = ?", u.Id)
 	})

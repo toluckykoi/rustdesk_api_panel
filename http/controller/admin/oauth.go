@@ -9,7 +9,9 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	adminReq "github.com/lejianwen/rustdesk-api/v2/http/request/admin"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
+	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 )
 
 type Oauth struct {
@@ -21,7 +23,7 @@ const oauthConfirmCacheTTL = 120
 // Info
 func (o *Oauth) Info(c *gin.Context) {
 	code := c.Query("code")
-	if code == "" {
+	if code == "" || len(code) > 128 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
@@ -29,6 +31,33 @@ func (o *Oauth) Info(c *gin.Context) {
 	if v == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
+	}
+	// state 可能出现在 URL/Referer/历史记录中, 只允许发起者本人查看
+	// (登录确认前 UserId=0; 确认后只允许确认者查看), 防止泄露邮箱/用户名。
+	cur := service.AllService.UserService.CurUser(c)
+	if cur == nil || cur.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "UserNotFound"))
+		return
+	}
+	if v.UserId != 0 && v.UserId != cur.Id {
+		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
+	// webadmin 登录/绑定 state 还必须证明来自发起流程的浏览器, 否则仅凭泄露的
+	// state 就能读到第三方账号的邮箱/用户名。
+	// 登录→绑定流程中 OauthCallback 会把同一个 cookie 覆盖成 BindToken,
+	// 因此这里优先校验 BindToken; 纯登录流程则校验 LoginToken。
+	expectedToken := v.LoginToken
+	if v.BindToken != "" {
+		expectedToken = v.BindToken
+	}
+	if expectedToken != "" {
+		ck, ckErr := c.Cookie(service.OauthBindCookieName)
+		if ckErr != nil || ck == "" ||
+			subtle.ConstantTimeCompare([]byte(ck), []byte(expectedToken)) != 1 {
+			response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+			return
+		}
 	}
 	// 仅返回展示所需字段, 不泄露 PKCE verifier/nonce/open_id 等敏感信息
 	response.Success(c, gin.H{
@@ -67,13 +96,19 @@ func (o *Oauth) ToBind(c *gin.Context) {
 		return
 	}
 
+	// 绑定 state 必须绑定到发起绑定的浏览器: 回调是无认证的顶层跳转,
+	// 若不校验浏览器, state 泄露(URL/Referer/历史记录)后攻击者可用自己的
+	// OAuth code 完成回调, 把攻击者的第三方身份绑到受害者账号上。
+	bindToken := utils.RandomString(32)
 	service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
-		Action:   service.OauthActionTypeBind,
-		Op:       f.Op,
-		UserId:   u.Id,
-		Verifier: verifier,
-		Nonce:    nonce,
+		Action:    service.OauthActionTypeBind,
+		Op:        f.Op,
+		UserId:    u.Id,
+		Verifier:  verifier,
+		Nonce:     nonce,
+		BindToken: bindToken,
 	}, 5*60)
+	service.SetOauthBindCookie(c, bindToken, 5*60)
 
 	response.Success(c, gin.H{
 		"code": state,
@@ -89,7 +124,7 @@ func (o *Oauth) Confirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	if j.Code == "" {
+	if j.Code == "" || len(j.Code) > 128 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
@@ -108,7 +143,22 @@ func (o *Oauth) Confirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthHasBeenSuccess"))
 		return
 	}
+	// webadmin 的 state 与发起浏览器绑定: 确认操作必须来自发起 OidcAuth 的同一浏览器。
+	// 否则攻击者可在自己的浏览器发起 state, 再诱导已登录管理员确认, 最后用自己的
+	// cookie 轮询兑换管理员 token(设备码钓鱼)。
+	if v.DeviceType == model.LoginLogClientWebAdmin {
+		ck, ckErr := c.Cookie(service.OauthBindCookieName)
+		if v.LoginToken == "" || ckErr != nil || ck == "" ||
+			subtle.ConstantTimeCompare([]byte(ck), []byte(v.LoginToken)) != 1 {
+			response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+			return
+		}
+	}
 	u := service.AllService.UserService.CurUser(c)
+	if u == nil || u.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "UserNotFound"))
+		return
+	}
 	// 复制后写回(缓存条目被轮询/确认请求并发读取, 不能原地修改)
 	nv := *v
 	nv.UserId = u.Id
@@ -134,7 +184,7 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	if j.Code == "" {
+	if j.Code == "" || len(j.Code) > 128 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
@@ -176,24 +226,31 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 	}
 	oauthUser := oauthCache.ToOauthUser()
 	user := service.AllService.UserService.CurUser(c)
+	if user == nil || user.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "UserNotFound"))
+		return
+	}
 	err = oauthService.BindOauthUser(user.Id, oauthUser, oauthCache.Op)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
 		return
 	}
 
-	// 复制后写回(缓存条目被并发读取), 消费一次性令牌并记录归属
+	// 绑定完成后立即消费 state。不能把 UserId 写回缓存: 该 state 的 Action 仍是
+	// login, /api/oidc/auth-query 见到 UserId!=0 会直接签发该用户的登录令牌,
+	// 知道 code 的人(URL/Referer/历史记录)即可在无 cookie 的情况下冒领令牌。
 	nv := *oauthCache
 	nv.UserId = user.Id
 	nv.BindToken = ""
-	oauthService.SetOauthCache(j.Code, &nv, oauthConfirmCacheTTL)
+	oauthService.DeleteOauthCache(j.Code)
 	// 绑定完成, 立即清除绑定 cookie
 	service.SetOauthBindCookie(c, "", -1)
 	// 响应不回传 verifier/nonce 等敏感字段
 	response.Success(c, gin.H{
-		"action":  nv.Action,
-		"op":      nv.Op,
-		"user_id": nv.UserId,
+		"action":      nv.Action,
+		"op":          nv.Op,
+		"user_id":     nv.UserId,
+		"device_type": nv.DeviceType,
 	})
 }
 
@@ -205,6 +262,14 @@ func (o *Oauth) Unbind(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if u == nil || u.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "UserNotFound"))
+		return
+	}
+	if f.Op == "" || len(f.Op) > 32 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	utr := service.AllService.UserService.UserThirdInfo(u.Id, f.Op)
 	if utr.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
@@ -342,6 +407,17 @@ func (o *Oauth) Update(c *gin.Context) {
 		return
 	}
 	u := f.ToOauth()
+	// 先做与 Create 相同的规范化(trim oauth_type、补默认 op/issuer/pkce),
+	// 再用规范化后的 op 查重, 避免 "github " 这类脏数据绕过重复校验。
+	if err := u.FormatOauthInfo(); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	// 同一 op 只能有一个 provider, 否则登录时无法确定使用哪条配置
+	if ex := service.AllService.OauthService.InfoByOp(u.Op); ex.Id > 0 && ex.Id != u.Id {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
+		return
+	}
 	if u.ClientSecret == maskedSecret {
 		// 提交的是脱敏占位值, 表示未修改 secret, 保留原值
 		ex := service.AllService.OauthService.InfoById(u.Id)

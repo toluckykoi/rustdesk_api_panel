@@ -26,7 +26,7 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 
 	peers := map[string]*api.WebClientPeerPayload{}
-	abs := service.AllService.AddressBookService.ListByUserIdAndCollectionId(u.Id, 0, 1, 100)
+	abs := service.AllService.AddressBookService.ListByUserIdAndCollectionId(u.Id, 0, 1, 10000)
 	for _, ab := range abs.AddressBooks {
 		pp := &api.WebClientPeerPayload{}
 		pp.FromAddressBook(ab)
@@ -58,7 +58,7 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		return
 	}
 	t, ok := (*j)["share_token"].(string)
-	if !ok || t == "" {
+	if !ok || t == "" || len(t) > 128 {
 		response.Fail(c, 101, "share_token is required")
 		return
 	}
@@ -83,8 +83,16 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 	}
 	// 一次性分享: 首次成功读取后立即删除, 保证"仅可使用一次"的语义
 	if sr.PasswordType == "once" {
-		if err := service.AllService.ShareRecordService.Delete(sr); err != nil {
-			global.Logger.Warn("delete once share record failed: " + err.Error())
+		consumed, err := service.AllService.ShareRecordService.ConsumeOnce(sr.Id)
+		if err != nil {
+			global.Logger.Warn("consume once share record failed: " + err.Error())
+			response.Fail(c, 101, "share not found")
+			return
+		}
+		if !consumed {
+			// 已被其它并发请求消费
+			response.Fail(c, 101, "share not found")
+			return
 		}
 	}
 	pp := &api.WebClientPeerPayload{}

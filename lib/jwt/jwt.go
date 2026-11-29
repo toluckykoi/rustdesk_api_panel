@@ -17,6 +17,10 @@ type UserClaims struct {
 }
 
 func NewJwt(key string, tokenExpireDuration time.Duration) *Jwt {
+	// 未配置或配置为 0 时回退到 7 天, 否则签发出的 token 立即过期
+	if tokenExpireDuration <= 0 {
+		tokenExpireDuration = 7 * 24 * time.Hour
+	}
 	return &Jwt{
 		Key:                 []byte(key),
 		TokenExpireDuration: tokenExpireDuration,
@@ -50,7 +54,14 @@ func (s *Jwt) ParseToken(tokenString string) (uint, error) {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
 		return s.Key, nil
-	}, jwt.WithValidMethods([]string{"HS256"}))
+	},
+		jwt.WithValidMethods([]string{"HS256"}),
+		// 会话有效期以数据库中的 user_token.expired_at 为准: 每次请求都会校验并
+		// 自动续期, 且删除 token 可立即吊销。JWT 只承担"签名 + 用户 id"的作用,
+		// 若在这里再校验 exp, 活跃用户会在 JWT 到期时被强制登出, 而自动续期
+		// 又无法把新 JWT 返回给客户端。
+		jwt.WithoutClaimsValidation(),
+	)
 	if err != nil {
 		return 0, err
 	}

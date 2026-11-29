@@ -27,6 +27,9 @@ func (as *AuditService) AuditConnList(page, pageSize uint, where func(tx *gorm.D
 // 这里按 nonce 去重保证幂等;同时为每条记录生成 guid,供 1.5.x 的
 // conn/active + PUT /api/audit 备注流程使用。
 func (as *AuditService) CreateAuditConn(u *model.AuditConn) error {
+	if u == nil {
+		return gorm.ErrInvalidValue
+	}
 	if u.Nonce != "" {
 		// nonce 无唯一索引, 并发下查重存在竞态, 用进程内锁串行化同一 nonce 的写入
 		Lock.Lock("audit_nonce_" + u.Nonce)
@@ -42,18 +45,24 @@ func (as *AuditService) CreateAuditConn(u *model.AuditConn) error {
 	return res
 }
 func (as *AuditService) DeleteAuditConn(u *model.AuditConn) error {
+	if u == nil || u.Id == 0 {
+		return gorm.ErrInvalidValue
+	}
 	return DB.Delete(u).Error
 }
 
 // Update 更新
 func (as *AuditService) UpdateAuditConn(u *model.AuditConn) error {
+	if u == nil || u.Id == 0 {
+		return gorm.ErrInvalidValue
+	}
 	return DB.Model(u).Updates(u).Error
 }
 
 // InfoByPeerIdAndConnId
 func (as *AuditService) InfoByPeerIdAndConnId(peerId string, connId int64) (res *model.AuditConn) {
 	res = &model.AuditConn{}
-	DB.Where("peer_id = ? and conn_id = ?", peerId, connId).First(res)
+	DB.Where("peer_id = ? and conn_id = ?", peerId, connId).Order("id desc").First(res)
 	return
 }
 
@@ -62,6 +71,16 @@ func (as *AuditService) FindActiveByPeerIdAndSessionId(peerId, sessionId string)
 	res = &model.AuditConn{}
 	DB.Where("peer_id = ? and session_id = ? and close_time = 0", peerId, sessionId).Order("id desc").First(res)
 	return
+}
+
+// InfoByGuid 按 guid 查找连接审计记录
+func (as *AuditService) InfoByGuid(guid string) *model.AuditConn {
+	res := &model.AuditConn{}
+	if guid == "" {
+		return res
+	}
+	DB.Where("guid = ?", guid).First(res)
+	return res
 }
 
 // UpdateNoteByGuid 按 guid 更新会话备注(1.5.x PUT /api/audit)
@@ -116,6 +135,9 @@ func (as *AuditService) AuditFileList(page, pageSize uint, where func(tx *gorm.D
 
 // CreateAuditFile
 func (as *AuditService) CreateAuditFile(u *model.AuditFile) error {
+	if u == nil {
+		return gorm.ErrInvalidValue
+	}
 	if u.Nonce != "" {
 		Lock.Lock("audit_nonce_" + u.Nonce)
 		defer Lock.UnLock("audit_nonce_" + u.Nonce)
@@ -128,11 +150,17 @@ func (as *AuditService) CreateAuditFile(u *model.AuditFile) error {
 	return res
 }
 func (as *AuditService) DeleteAuditFile(u *model.AuditFile) error {
+	if u == nil || u.Id == 0 {
+		return gorm.ErrInvalidValue
+	}
 	return DB.Delete(u).Error
 }
 
 // Update 更新
 func (as *AuditService) UpdateAuditFile(u *model.AuditFile) error {
+	if u == nil || u.Id == 0 {
+		return gorm.ErrInvalidValue
+	}
 	return DB.Model(u).Updates(u).Error
 }
 
@@ -146,6 +174,9 @@ func (as *AuditService) BatchDeleteAuditFile(ids []uint) error {
 
 // CreateAuditAlarm
 func (as *AuditService) CreateAuditAlarm(u *model.AuditAlarm) error {
+	if u == nil {
+		return gorm.ErrInvalidValue
+	}
 	if u.Nonce != "" {
 		Lock.Lock("audit_nonce_" + u.Nonce)
 		defer Lock.UnLock("audit_nonce_" + u.Nonce)

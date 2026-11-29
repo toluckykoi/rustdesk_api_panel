@@ -19,6 +19,15 @@ import (
 type Ab struct {
 }
 
+// validTagName 标签名为用户可控字符串, 拒绝空值和超长内容
+func validTagName(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" || len([]rune(name)) > 64 {
+		return "", false
+	}
+	return name, true
+}
+
 // Ab
 // @Tags 地址
 // @Summary 地址列表
@@ -32,7 +41,7 @@ type Ab struct {
 func (a *Ab) Ab(c *gin.Context) {
 	user := service.AllService.UserService.CurUser(c)
 
-	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(user.Id, 0, 1, 1000)
+	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(user.Id, 0, 1, 10000)
 	tags := service.AllService.TagService.ListByUserIdAndCollectionId(user.Id, 0)
 
 	tagColors := map[string]uint{}
@@ -79,13 +88,35 @@ func (a *Ab) UpAb(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	tc := map[string]uint{}
-	err = json.Unmarshal([]byte(abd.TagColors), &tc)
-	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
+	// 全量同步语义: peers 缺失时不能当成"空列表", 否则一个
+	// {"data":"{}"} 的请求就会清空用户全部默认地址簿。
+	// tag_colors 为空则跳过标签同步, 兼容不提交 tags 的旧客户端。
+	if abd.Peers == nil {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	tc := map[string]uint{}
+	if abd.TagColors != "" {
+		if err = json.Unmarshal([]byte(abd.TagColors), &tc); err != nil {
+			response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
+			return
+		}
+	}
 	user := service.AllService.UserService.CurUser(c)
+
+	// 先校验标签, 避免地址簿已经写入后才因标签非法返回错误, 造成半更新状态
+	if abd.TagColors != "" {
+		if len(tc) > 1000 {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+		for name := range tc {
+			if _, ok := validTagName(name); !ok {
+				response.Error(c, response.TranslateMsg(c, "ParamsError"))
+				return
+			}
+		}
+	}
 
 	err = service.AllService.AddressBookService.UpdateAddressBook(abd.Peers, user.Id)
 	if err != nil {
@@ -93,7 +124,12 @@ func (a *Ab) UpAb(c *gin.Context) {
 		return
 	}
 
-	service.AllService.TagService.UpdateTags(user.Id, tc)
+	if abd.TagColors != "" {
+		if err = service.AllService.TagService.UpdateTags(user.Id, tc); err != nil {
+			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			return
+		}
+	}
 
 	c.JSON(http.StatusOK, nil)
 }
@@ -146,6 +182,12 @@ func (a *Ab) TagAdd(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	name, ok := validTagName(t.Name)
+	if !ok {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	t.Name = name
 
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
@@ -195,6 +237,17 @@ func (a *Ab) TagRename(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	oldName, ok := validTagName(t.Old)
+	if !ok {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	newName, ok := validTagName(t.New)
+	if !ok {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	t.Old, t.New = oldName, newName
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
 	_, uid, cid, err := a.CheckGuid(u, guid)
@@ -246,6 +299,12 @@ func (a *Ab) TagUpdate(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	name, ok := validTagName(t.Name)
+	if !ok {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	t.Name = name
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
 	_, uid, cid, err := a.CheckGuid(u, guid)
@@ -294,6 +353,10 @@ func (a *Ab) TagDel(c *gin.Context) {
 		return
 	}
 	//fmt.Println(t)
+	if len(*t) > 1000 {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
 	_, uid, cid, err := a.CheckGuid(u, guid)
@@ -308,12 +371,26 @@ func (a *Ab) TagDel(c *gin.Context) {
 		return
 	}
 
+	names := make([]string, 0, len(*t))
 	for _, name := range *t {
+		n, ok := validTagName(name)
+		if !ok {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+		names = append(names, n)
+	}
+	// 先确认全部存在, 避免删除到一半才报 ItemNotFound 造成部分删除
+	tags := make([]*model.Tag, 0, len(names))
+	for _, name := range names {
 		tag := service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(uid, name, cid)
 		if tag == nil || tag.Id == 0 {
 			response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
+		tags = append(tags, tag)
+	}
+	for _, tag := range tags {
 		err = service.AllService.TagService.Delete(tag)
 		if err != nil {
 			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -485,8 +562,17 @@ func (a *Ab) ComposeGuid(gid, uid, cid uint) string {
 
 // CheckGuid
 func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err error) {
+	// guid 由客户端提交, 限制长度, 避免超长字符串参与数据库查询
+	if len(guid) > 64 {
+		err = errors.New("ParamsError")
+		return
+	}
 	gid, uid, cid = a.ParseGuid(guid)
 	err = nil
+	if cu == nil || cu.Id == 0 {
+		err = errors.New("UserNotFound")
+		return
+	}
 	if gid == 0 || uid == 0 {
 		err = errors.New("ParamsError")
 		return
@@ -551,7 +637,7 @@ func (a *Ab) Peers(c *gin.Context) {
 		return
 	}
 
-	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(uid, cid, 1, 1000)
+	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(uid, cid, 1, 10000)
 	c.JSON(http.StatusOK, gin.H{
 		"total":            al.Total,
 		"data":             al.AddressBooks,
@@ -598,9 +684,20 @@ func (a *Ab) PeerAdd(c *gin.Context) {
 	f.UserId = uid
 	ab := f.ToAddressBook()
 	ab.CollectionId = cid
+	if ab.Id == "" {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	// 同一地址簿内同一设备只允许一条记录, 防止客户端重复提交造成重复项
+	if ex := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, ab.Id, cid); ex != nil && ex.RowId != 0 {
+		response.Error(c, response.TranslateMsg(c, "ItemExists"))
+		return
+	}
 	if ab.Platform == "" || ab.Username == "" || ab.Hostname == "" {
 		peer := service.AllService.PeerService.FindById(ab.Id)
-		if peer.RowId != 0 {
+		// 不能为任意设备 id 自动填充元数据, 否则登录用户可枚举 id 拉取
+		// 他人设备的 hostname/username/os
+		if service.AllService.AddressBookService.CanReadPeerInfoByUser(u, peer) {
 			ab.Platform = service.AllService.AddressBookService.PlatformFromOs(peer.Os)
 			ab.Username = peer.Username
 			ab.Hostname = peer.Hostname
@@ -633,6 +730,10 @@ func (a *Ab) PeerDel(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if len(*f) > 10000 {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
 	_, uid, cid, err := a.CheckGuid(u, guid)
@@ -647,12 +748,21 @@ func (a *Ab) PeerDel(c *gin.Context) {
 		return
 	}
 
+	// 先确认全部存在, 避免部分删除
+	abs := make([]*model.AddressBook, 0, len(*f))
 	for _, id := range *f {
+		if id == "" || len([]rune(id)) > 128 {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 		ab := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, id, cid)
 		if ab == nil || ab.RowId == 0 {
 			response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
+		abs = append(abs, ab)
+	}
+	for _, ab := range abs {
 		err = service.AllService.AddressBookService.Delete(ab)
 		if err != nil {
 			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -696,13 +806,18 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 		return
 	}
 	//fmt.Println(f)
-	//判断f["Id"]是否存在
+	//判断f["id"]是否存在且为字符串
 	fid, ok := f["id"]
 	if !ok {
 		response.Error(c, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	fidstr := fid.(string)
+	// 客户端可以提交任意 JSON 类型, 直接断言 string 会 panic, 导致请求 500
+	fidstr, ok := fid.(string)
+	if !ok || fidstr == "" || len([]rune(fidstr)) > 128 {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 
 	ab := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, fidstr, cid)
 	if ab == nil || ab.RowId == 0 {
@@ -718,8 +833,39 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 		}
 	}
 	//fmt.Println(f)
+	// 白名单字段同样需要做类型/长度校验, 否则可通过任意 JSON 类型绕过
+	// 地址簿的字段长度限制(例如把 tags 写成 20MB 的对象)。
+	maxLen := map[string]int{"password": 255, "hash": 512, "alias": 255, "note": 1024}
+	for key, limit := range maxLen {
+		if v, ok := f[key]; ok {
+			s, ok := v.(string)
+			if !ok || len([]rune(s)) > limit {
+				response.Error(c, response.TranslateMsg(c, "ParamsError"))
+				return
+			}
+		}
+	}
 	if tags, _ok := f["tags"]; _ok {
-		f["tags"], _ = json.Marshal(tags)
+		b, err := json.Marshal(tags)
+		if err != nil {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+		var tagList []string
+		if err := json.Unmarshal(b, &tagList); err != nil || len(tagList) > 1000 {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+		normalized, err := service.NormalizeTags(tagList)
+		if err != nil {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+		if b, err = json.Marshal(normalized); err != nil {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+		f["tags"] = string(b)
 	}
 	err = service.AllService.AddressBookService.UpdateByMap(ab, f)
 	if err != nil {

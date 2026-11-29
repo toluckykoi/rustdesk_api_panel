@@ -64,7 +64,12 @@ func (ct *Tag) Create(c *gin.Context) {
 		return
 	}
 	t := f.ToTag()
-	if t.UserId == 0 {
+	if t.UserId == 0 || service.AllService.UserService.InfoById(t.UserId).Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	// 集合必须属于目标用户, 避免标签与集合归属不一致
+	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
@@ -104,7 +109,7 @@ func (ct *Tag) List(c *gin.Context) {
 			tx.Where("user_id = ?", query.UserId)
 		}
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
-			tx.Where("collection_id = ?", query.CollectionId)
+			tx.Where("collection_id = ?", *query.CollectionId)
 		}
 	})
 	response.Success(c, res)
@@ -142,6 +147,13 @@ func (ct *Tag) Update(c *gin.Context) {
 		return
 	}
 	t := f.ToTag()
+	// 标签归属用户/集合不可通过编辑变更, 否则与地址簿数据脱节
+	t.UserId = ex.UserId
+	t.CollectionId = ex.CollectionId
+	if dup := service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(t.UserId, t.Name, t.CollectionId); dup != nil && dup.Id != 0 && dup.Id != ex.Id {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
+		return
+	}
 	err := service.AllService.TagService.Update(t)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())

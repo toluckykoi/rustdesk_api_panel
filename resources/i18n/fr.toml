@@ -172,3 +172,13 @@ other = "Inscription réussie, veuillez attendre la confirmation de l'administra
 description = "Trop de requêtes, veuillez réessayer plus tard."
 one = "Trop de requêtes, veuillez réessayer plus tard."
 other = "Trop de requêtes, veuillez réessayer plus tard."
+
+[GroupHasUsers]
+description = "Group still has users."
+one = "Le groupe contient encore des utilisateurs ; déplacez-les d'abord vers un autre groupe."
+other = "Le groupe contient encore des utilisateurs ; déplacez-les d'abord vers un autre groupe."
+
+[DefaultGroupCannotDelete]
+description = "Default group cannot be deleted."
+one = "Le groupe par défaut ne peut pas être supprimé."
+other = "Le groupe par défaut ne peut pas être supprimé."

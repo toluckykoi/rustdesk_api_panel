@@ -320,9 +320,12 @@ func TestUsernameFlow(t *testing.T) {
 		t.Error("用户名维度不应触发封禁")
 	}
 
-	// 登录成功清除两个维度的计数
+	// 登录成功只清除用户名维度; IP 维度保留, 防止用自身账号登录来重置爆破计数
 	limiter.RemoveLoginAttempts(ip, "admin")
-	if _, need := limiter.LoginSecurityStatus(ip, "admin"); need {
-		t.Error("清除后不应该需要验证码")
+	if _, need := limiter.LoginSecurityStatus("10.0.0.101", "admin"); need {
+		t.Error("清除用户名维度后, 其他 IP 不应再因该用户名需要验证码")
+	}
+	if _, need := limiter.LoginSecurityStatus(ip, "admin"); !need {
+		t.Error("IP 维度的失败计数不应被登录成功清除")
 	}
 }

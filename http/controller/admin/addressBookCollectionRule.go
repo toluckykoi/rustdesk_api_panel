@@ -96,6 +96,7 @@ func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
 		return
 	}
 	t := f
+	t.Id = 0 // 主键由数据库生成, 避免客户端用已有 id 绕过重复校验
 	msg, res := abcr.CheckForm(t)
 	if !res {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))
@@ -113,7 +114,13 @@ func (abcr *AddressBookCollectionRule) CheckForm(t *model.AddressBookCollectionR
 	if t.UserId == 0 {
 		return "ParamsError", false
 	}
+	if service.AllService.UserService.InfoById(t.UserId).Id == 0 {
+		return "ItemNotFound", false
+	}
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
+		return "ParamsError", false
+	}
+	if t.Rule < model.ShareAddressBookRuleRuleRead || t.Rule > model.ShareAddressBookRuleRuleFullControl {
 		return "ParamsError", false
 	}
 
@@ -135,7 +142,7 @@ func (abcr *AddressBookCollectionRule) CheckForm(t *model.AddressBookCollectionR
 		return "ParamsError", false
 	}
 	// 重复检查
-	ex := service.AllService.AddressBookService.RuleInfoByToIdAndCid(t.Type, t.ToId, t.CollectionId)
+	ex := service.AllService.AddressBookService.RuleInfoByToIdAndCid(t.Type, t.ToId, t.CollectionId, t.UserId)
 	if t.Id == 0 && ex.Id > 0 {
 		return "ItemExists", false
 	}
@@ -171,7 +178,14 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	ex := service.AllService.AddressBookService.RuleInfoById(f.Id)
+	if ex.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
 	t := f
+	// 规则归属用户不可通过编辑变更(UpdateRule 也不写 user_id), 否则校验对象与落库对象不一致
+	t.UserId = ex.UserId
 	msg, res := abcr.CheckForm(t)
 	if !res {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))

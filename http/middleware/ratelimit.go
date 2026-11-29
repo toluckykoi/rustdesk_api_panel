@@ -87,6 +87,8 @@ func IPRateLimit(perMinute int) gin.HandlerFunc {
 	rl := NewRateLimiter(perMinute)
 	return func(c *gin.Context) {
 		if !rl.Allow(c.ClientIP()) {
+			// 必须 Abort, 否则 gin 会继续执行后续 handler, 限流形同虚设
+			c.Abort()
 			response.Fail(c, http.StatusTooManyRequests, response.TranslateMsg(c, "TooManyRequests"))
 			return
 		}

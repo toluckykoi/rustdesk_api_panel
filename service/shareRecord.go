@@ -31,16 +31,31 @@ func (srs *ShareRecordService) List(page, pageSize uint, where func(tx *gorm.DB)
 
 // Create 创建
 func (srs *ShareRecordService) Create(u *model.ShareRecord) error {
-	res := DB.Create(u).Error
-	return res
+	if u == nil {
+		return gorm.ErrInvalidValue
+	}
+	u.Id = 0
+	return DB.Create(u).Error
 }
 func (srs *ShareRecordService) Delete(u *model.ShareRecord) error {
+	if u == nil || u.Id == 0 {
+		return gorm.ErrRecordNotFound
+	}
 	return DB.Delete(u).Error
 }
 
 // Update 更新
 func (srs *ShareRecordService) Update(u *model.ShareRecord) error {
+	if u == nil || u.Id == 0 {
+		return gorm.ErrInvalidValue
+	}
 	return DB.Model(u).Updates(u).Error
+}
+
+// ConsumeOnce 原子消费一次性分享记录, 返回是否由本次请求成功消费
+func (srs *ShareRecordService) ConsumeOnce(id uint) (bool, error) {
+	res := DB.Where("id = ? and password_type = ?", id, "once").Delete(&model.ShareRecord{})
+	return res.RowsAffected > 0, res.Error
 }
 
 func (srs *ShareRecordService) BatchDelete(ids []uint) error {

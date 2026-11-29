@@ -95,7 +95,7 @@ func (sr *ShareRecord) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	if len(f.Ids) == 0 {
+	if len(f.Ids) == 0 || len(f.Ids) > 10000 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}

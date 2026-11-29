@@ -4,16 +4,16 @@ import "github.com/lejianwen/rustdesk-api/v2/model"
 
 type PeerForm struct {
 	RowId    uint   `json:"row_id" `
-	Id       string `json:"id"`
-	Cpu      string `json:"cpu"`
-	Hostname string `json:"hostname"`
-	Memory   string `json:"memory"`
-	Os       string `json:"os"`
-	Username string `json:"username"`
-	Uuid     string `json:"uuid"`
-	Version  string `json:"version"`
+	Id       string `json:"id" validate:"required,lte=64"`
+	Cpu      string `json:"cpu" validate:"omitempty,lte=255"`
+	Hostname string `json:"hostname" validate:"omitempty,lte=255"`
+	Memory   string `json:"memory" validate:"omitempty,lte=64"`
+	Os       string `json:"os" validate:"omitempty,lte=64"`
+	Username string `json:"username" validate:"omitempty,lte=255"`
+	Uuid     string `json:"uuid" validate:"omitempty,lte=128"`
+	Version  string `json:"version" validate:"omitempty,lte=64"`
 	GroupId  uint   `json:"group_id"`
-	Alias    string `json:"alias"`
+	Alias    string `json:"alias" validate:"omitempty,lte=255"`
 }
 
 type PeerBatchDeleteForm struct {

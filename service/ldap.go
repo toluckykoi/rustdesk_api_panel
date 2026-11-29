@@ -5,10 +5,13 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/go-ldap/ldap/v3"
 
@@ -60,9 +63,9 @@ func (lu *LdapUser) ToUser(u *model.User) *model.User {
 	if u == nil {
 		u = &model.User{}
 	}
-	u.Username = lu.Username
-	u.Email = lu.Email
-	u.Nickname = lu.Name()
+	u.Username = truncateLDAPText(lu.Username, 32)
+	u.Email = truncateLDAPText(lu.Email, 255)
+	u.Nickname = truncateLDAPText(lu.Name(), 64)
 	if lu.Enabled {
 		u.Status = model.COMMON_STATUS_ENABLE
 	} else {
@@ -72,6 +75,14 @@ func (lu *LdapUser) ToUser(u *model.User) *model.User {
 }
 
 // connectAndBind creates an LDAP connection, optionally starts TLS, and then binds using the provided credentials.
+func truncateLDAPText(s string, n int) string {
+	if n <= 0 || utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n])
+}
+
 func (ls *LdapService) connectAndBind(cfg *config.Ldap, username, password string) (*ldap.Conn, error) {
 	u, err := url.Parse(cfg.Url)
 	if err != nil {
@@ -79,6 +90,8 @@ func (ls *LdapService) connectAndBind(cfg *config.Ldap, username, password strin
 	}
 
 	var conn *ldap.Conn
+	// LDAP 服务器不可达时不能让登录请求无限等待, 统一设置 10s 拨号超时
+	dialOpts := []ldap.DialOpt{ldap.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second})}
 	if u.Scheme == "ldaps" {
 		// WARNING: InsecureSkipVerify: true is not recommended for production
 		tlsConfig := &tls.Config{InsecureSkipVerify: !cfg.TlsVerify}
@@ -93,18 +106,19 @@ func (ls *LdapService) connectAndBind(cfg *config.Ldap, username, password strin
 			}
 			tlsConfig.RootCAs = caCertPool
 		}
-		conn, err = ldap.DialURL(cfg.Url, ldap.DialWithTLSConfig(tlsConfig))
-	} else {
-		conn, err = ldap.DialURL(cfg.Url)
+		dialOpts = append(dialOpts, ldap.DialWithTLSConfig(tlsConfig))
 	}
+	conn, err = ldap.DialURL(cfg.Url, dialOpts...)
 
 	if err != nil {
 		return nil, errors.Join(ErrLdapConnectFailed, err)
 	}
+	// 同时限制 Bind/Search 等操作的读写超时
+	conn.SetTimeout(10 * time.Second)
 
 	// Bind as the "service" user
 	if err = conn.Bind(username, password); err != nil {
-		fmt.Println("Bind failed")
+		Logger.Warn("ldap bind failed")
 		conn.Close()
 		return nil, errors.Join(ErrLdapBindService, err)
 	}
@@ -118,11 +132,19 @@ func (ls *LdapService) connectAndBindAdmin(cfg *config.Ldap) (*ldap.Conn, error)
 
 // verifyCredentials checks the provided username and password against LDAP.
 func (ls *LdapService) verifyCredentials(cfg *config.Ldap, username, password string) error {
+	// 空密码会触发 LDAP 的 unauthenticated bind(RFC 4513): 服务器可能直接返回成功,
+	// 从而无需密码即可认证为任意用户。必须在发起 bind 前拒绝。
+	if strings.TrimSpace(username) == "" || password == "" {
+		return ErrLdapPasswordNotMatch
+	}
 	ldapConn, err := ls.connectAndBind(cfg, username, password)
 	if err != nil {
-		// 连接失败与密码错误统一归并为密码不匹配(避免向外部泄露细节),
-		// 但记录底层错误便于区分 LDAP 故障与爆破
+		// 连接失败与密码错误对外的提示统一为密码不匹配(避免泄露细节),
+		// 但保留可区分的错误类型: 连接/ TLS 故障属于可用性问题, 密码错误则必须拒绝本地兜底
 		Logger.Warnf("ldap verify credentials failed for user %s: %v", username, err)
+		if errors.Is(err, ErrLdapConnectFailed) || errors.Is(err, ErrLdapTlsFailed) {
+			return errors.Join(ErrLdapConnectFailed, err)
+		}
 		return ErrLdapPasswordNotMatch
 	}
 	defer ldapConn.Close()
@@ -142,14 +164,14 @@ func (ls *LdapService) Authenticate(username, password string) (*model.User, err
 	cfg := &Config.Ldap
 
 	// Skip allow-group check for admins
-    isAdmin := ls.isUserAdmin(cfg, ldapUser)
-    
-    // non-admins only check if allow-group is configured
-    if !isAdmin && cfg.User.AllowGroup != "" {
-        if !ls.isUserInGroup(cfg, ldapUser, cfg.User.AllowGroup) {
-            return nil, errors.New("user not in allowed group")
-        }
-    }
+	isAdmin := ls.isUserAdmin(cfg, ldapUser)
+
+	// non-admins only check if allow-group is configured
+	if !isAdmin && cfg.User.AllowGroup != "" {
+		if !ls.isUserInGroup(cfg, ldapUser, cfg.User.AllowGroup) {
+			return nil, errors.New("user not in allowed group")
+		}
+	}
 
 	err = ls.verifyCredentials(cfg, ldapUser.Dn, password)
 	if err != nil {
@@ -164,42 +186,42 @@ func (ls *LdapService) Authenticate(username, password string) (*model.User, err
 
 // isUserInGroup checks if the user is a member of the specified group. by_sw
 func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, groupDN string) bool {
-    // Check "memberOf" directly
-    if len(ldapUser.MemberOf) > 0 {
-        for _, group := range ldapUser.MemberOf {
-            if strings.EqualFold(group, groupDN) {
-                return true
-            }
-        }
-    }
+	// Check "memberOf" directly
+	if len(ldapUser.MemberOf) > 0 {
+		for _, group := range ldapUser.MemberOf {
+			if strings.EqualFold(group, groupDN) {
+				return true
+			}
+		}
+	}
 
-    // For "member" attribute, perform a reverse search on the group
-    member := "member"
-    userDN := ldap.EscapeFilter(ldapUser.Dn)
-    groupDN = ldap.EscapeFilter(groupDN)
-    groupFilter := fmt.Sprintf("(%s=%s)", member, userDN)
+	// For "member" attribute, perform a reverse search on the group
+	member := "member"
+	userDN := ldap.EscapeFilter(ldapUser.Dn)
+	groupDN = ldap.EscapeFilter(groupDN)
+	groupFilter := fmt.Sprintf("(%s=%s)", member, userDN)
 
-    // Create the LDAP search request
-    groupSearchRequest := ldap.NewSearchRequest(
-        groupDN,
-        ldap.ScopeWholeSubtree,
-        ldap.NeverDerefAliases,
-        0,     // Unlimited search results
-        0,     // No time limit
-        false, // Return both attributes and DN
-        groupFilter,
-        []string{"dn"},
-        nil,
-    )
+	// Create the LDAP search request
+	groupSearchRequest := ldap.NewSearchRequest(
+		groupDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,     // Unlimited search results
+		0,     // No time limit
+		false, // Return both attributes and DN
+		groupFilter,
+		[]string{"dn"},
+		nil,
+	)
 
-    // Perform the group search
-    groupResult, err := ls.searchResult(cfg, groupSearchRequest)
-    if err != nil {
-        return false
-    }
+	// Perform the group search
+	groupResult, err := ls.searchResult(cfg, groupSearchRequest)
+	if err != nil {
+		return false
+	}
 
-    // If any results are returned, the user is part of the group
-    return len(groupResult.Entries) > 0
+	// If any results are returned, the user is part of the group
+	return len(groupResult.Entries) > 0
 }
 
 // mapToLocalUser checks whether the user exists locally; if not, creates one.
@@ -225,12 +247,18 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 	if cfg.User.Sync {
 		originalEmail := localUser.Email
 		originalNickname := localUser.Nickname
+		originalUsername := localUser.Username
 		originalIsAdmin := localUser.IsAdmin
 		originalStatus := localUser.Status
 		lu.ToUser(localUser) // merges LDAP data into the existing user
-		localUser.IsAdmin = &isAdmin
+		// 未配置管理员组时不能把 is_admin 同步为 false，否则启用 LDAP 同步
+		// 会把本地管理员全部降级。
+		if cfg.User.AdminGroup != "" {
+			localUser.IsAdmin = &isAdmin
+		}
 		if err := userService.Update(localUser); err != nil {
 			// If the update fails, revert to original data
+			localUser.Username = originalUsername
 			localUser.Email = originalEmail
 			localUser.Nickname = originalNickname
 			localUser.IsAdmin = originalIsAdmin
@@ -281,7 +309,12 @@ func (ls *LdapService) GetUserInfoByUsernameLdap(username string) (*LdapUser, er
 	if len(sr.Entries) != 1 {
 		return nil, ErrLdapUserNotFound
 	}
-	return ls.userResultToLdapUser(cfg, sr.Entries[0]), nil
+	lu := ls.userResultToLdapUser(cfg, sr.Entries[0])
+	// 属性缺失时不能创建空用户名账号, 否则会与本地空用户名记录冲突
+	if strings.TrimSpace(lu.Username) == "" {
+		return nil, ErrLdapUserNotFound
+	}
+	return lu, nil
 }
 
 // GetUserInfoByUsernameLocal returns the user info from LDAP for the given username. If the user exists, it will sync the user info to the local database.
@@ -306,7 +339,11 @@ func (ls *LdapService) GetUserInfoByEmailLdap(email string) (*LdapUser, error) {
 	if len(sr.Entries) != 1 {
 		return nil, ErrLdapUserNotFound
 	}
-	return ls.userResultToLdapUser(cfg, sr.Entries[0]), nil
+	lu := ls.userResultToLdapUser(cfg, sr.Entries[0])
+	if strings.TrimSpace(lu.Username) == "" || strings.TrimSpace(lu.Email) == "" {
+		return nil, ErrLdapUserNotFound
+	}
+	return lu, nil
 }
 
 // GetUserInfoByEmailLocal returns the user info from LDAP for the given email. if the user exists, it will synchronize the user information to local database.

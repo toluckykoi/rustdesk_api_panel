@@ -39,8 +39,8 @@ func (ct *UserToken) List(c *gin.Context) {
 		tx.Order("id desc")
 	})
 	// 脱敏: 列表不返回完整 token, 防止会话凭证被明文查看/冒用
-	for _, ut := range res.UserTokens {
-		ut.Token = maskToken(ut.Token)
+	for i := range res.UserTokens {
+		res.UserTokens[i].Token = maskToken(res.UserTokens[i].Token)
 	}
 	response.Success(c, res)
 }
@@ -112,7 +112,7 @@ func (ct *UserToken) BatchDelete(c *gin.Context) {
 		return
 	}
 	ids := f.Ids
-	if len(ids) == 0 {
+	if len(ids) == 0 || len(ids) > 10000 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}

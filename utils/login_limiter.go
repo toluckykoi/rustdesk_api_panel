@@ -122,8 +122,13 @@ func (ll *LoginLimiter) recordAttempt(key string) int {
 }
 
 // userKey 用户名维度的计数 key
+// 限制长度, 避免未认证请求用超长用户名把 attempts map 撑大
 func userKey(username string) string {
-	return "u:" + strings.ToLower(username)
+	username = strings.ToLower(strings.TrimSpace(username))
+	if len(username) > 255 {
+		username = username[:255]
+	}
+	return "u:" + username
 }
 
 // RecordFailedLogin 在 IP 与用户名两个维度同时记账
@@ -144,7 +149,24 @@ func (ll *LoginLimiter) RecordFailedLogin(ip, username string) {
 		ll.banIP(ip, "excessive failed attempts")
 	}
 	// 用户名维度: 只触发验证码要求, 不封禁, 避免被恶意灌失败次数锁死账号
-	ll.recordAttempt(userKey(username))
+	if username != "" {
+		ll.recordAttempt(userKey(username))
+	}
+}
+
+// IPNeedCaptcha 判断该 IP 是否因自身失败次数达到阈值而必须验证码
+// 仅用于 API 登录: 用户名维度的验证码要求可以放宽(客户端无验证码能力),
+// 但 IP 维度的暴力破解防护必须保留
+func (ll *LoginLimiter) IPNeedCaptcha(ip string) bool {
+	if ll.isDisabled() {
+		return false
+	}
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+
+	cutoff := time.Now().Add(-ll.policy.AttemptsWindow)
+	ipFails := len(ll.pruneAttempts(ip, cutoff))
+	return ll.policy.CaptchaThreshold >= 0 && ipFails >= ll.policy.CaptchaThreshold
 }
 
 // LoginSecurityStatus 同时评估 IP 与用户名维度的安全状态
@@ -165,18 +187,21 @@ func (ll *LoginLimiter) LoginSecurityStatus(ip, username string) (banned bool, c
 	ipFails := len(ll.pruneAttempts(ip, cutoff))
 	userFails := len(ll.pruneAttempts(userKey(username), cutoff))
 
+	// CaptchaThreshold < 0 表示关闭验证码; == 0 表示始终需要验证码
+	ipNeedCaptcha := ll.policy.CaptchaThreshold >= 0 && ipFails >= ll.policy.CaptchaThreshold
 	// 用户名维度阈值取 2 倍, 提高误伤门槛(多个用户共用出口 IP 时也会累计用户名计数)
-	captchaRequired = ipFails >= ll.policy.CaptchaThreshold ||
-		(ll.policy.CaptchaThreshold > 0 && userFails >= ll.policy.CaptchaThreshold*2)
+	userNeedCaptcha := ll.policy.CaptchaThreshold > 0 && userFails >= ll.policy.CaptchaThreshold*2
+	captchaRequired = ipNeedCaptcha || userNeedCaptcha
 	return
 }
 
-// RemoveLoginAttempts 登录成功后清除 IP 与用户名两个维度的失败记录
+// RemoveLoginAttempts 登录成功后只清除用户名维度的失败记录
+// 不能清除 IP 维度: 否则攻击者只要拥有任意一个可用账号, 就可以在爆破他人前
+// 用自身账号登录一次来重置该 IP 的失败计数, 从而绕过验证码与封禁
 func (ll *LoginLimiter) RemoveLoginAttempts(ip, username string) {
 	ll.mu.Lock()
 	defer ll.mu.Unlock()
 
-	delete(ll.attempts, ip)
 	delete(ll.attempts, userKey(username))
 }
 
@@ -227,13 +252,9 @@ func (ll *LoginLimiter) VerifyCaptcha(id, answer string) bool {
 		return false
 	}
 
-	// 验证并清理状态
-	if answer == captcha.Answer {
-		delete(ll.captchas, id)
-		return true
-	}
-
-	return false
+	// 验证码一次性使用: 无论成功失败都删除, 防止对同一验证码暴力枚举
+	delete(ll.captchas, id)
+	return answer == captcha.Answer
 }
 
 func (ll *LoginLimiter) DrawCaptcha(content string) (err error, str string) {
@@ -268,8 +289,8 @@ func (ll *LoginLimiter) CheckSecurityStatus(ip string) (banned bool, captchaRequ
 	// 清理过期数据
 	ll.pruneAttempts(ip, time.Now().Add(-ll.policy.AttemptsWindow))
 
-	// 检查验证码要求
-	captchaRequired = len(ll.attempts[ip]) >= ll.policy.CaptchaThreshold
+	// 检查验证码要求(<0 关闭, ==0 始终启用)
+	captchaRequired = ll.policy.CaptchaThreshold >= 0 && len(ll.attempts[ip]) >= ll.policy.CaptchaThreshold
 
 	return
 }
@@ -308,7 +329,6 @@ func (ll *LoginLimiter) banIP(ip, reason string) {
 		Reason:    reason,
 	}
 	delete(ll.attempts, ip)
-	delete(ll.captchas, ip)
 }
 
 func (ll *LoginLimiter) pruneAttempts(ip string, cutoff time.Time) []time.Time {

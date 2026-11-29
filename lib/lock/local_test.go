@@ -3,6 +3,7 @@ package lock
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -13,37 +14,37 @@ func TestLocal_GetLock(t *testing.T) {
 	var l1 *sync.Mutex
 	var l2 *sync.Mutex
 	var l3 *sync.Mutex
-	i := 0
+	var i int64
 	go func() {
 		l1 = l.GetLock("key")
-		fmt.Println("l1", l1, i)
+		fmt.Printf("l1 %p %d\n", l1, atomic.LoadInt64(&i))
 		l1.Lock()
-		fmt.Println("l1", i)
-		i++
+		fmt.Printf("l1 %d\n", atomic.LoadInt64(&i))
+		atomic.AddInt64(&i, 1)
 		l1.Unlock()
 		wg.Done()
 	}()
 	go func() {
 		l2 = l.GetLock("key")
-		fmt.Println("l2", l2, i)
+		fmt.Printf("l2 %p %d\n", l2, atomic.LoadInt64(&i))
 		l2.Lock()
-		fmt.Println("l2", i)
-		i++
+		fmt.Printf("l2 %d\n", atomic.LoadInt64(&i))
+		atomic.AddInt64(&i, 1)
 		l2.Unlock()
 		wg.Done()
 	}()
 	go func() {
 		l3 = l.GetLock("key")
-		fmt.Println("l3", l3, i)
+		fmt.Printf("l3 %p %d\n", l3, atomic.LoadInt64(&i))
 		l3.Lock()
-		fmt.Println("l3", i)
-		i++
+		fmt.Printf("l3 %d\n", atomic.LoadInt64(&i))
+		atomic.AddInt64(&i, 1)
 		l3.Unlock()
 		wg.Done()
 	}()
 	wg.Wait()
 
-	fmt.Println(l1, l2, l3)
+	fmt.Printf("%p %p %p\n", l1, l2, l3)
 	fmt.Println(l1 == l2, l2 == l3)
 	fmt.Println(&sync.Mutex{} == &sync.Mutex{})
 }

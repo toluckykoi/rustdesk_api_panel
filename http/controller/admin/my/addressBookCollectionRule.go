@@ -74,6 +74,7 @@ func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
 	}
 	//t := f.ToAddressBookCollection()
 	t := f
+	t.Id = 0 // 主键由数据库生成, 避免客户端用已有 id 绕过重复校验
 	u := service.AllService.UserService.CurUser(c)
 	t.UserId = u.Id
 	msg, res := abcr.CheckForm(u, t)
@@ -96,6 +97,9 @@ func (abcr *AddressBookCollectionRule) CheckForm(u *model.User, t *model.Address
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
 		return "ParamsError", false
 	}
+	if t.Rule < model.ShareAddressBookRuleRuleRead || t.Rule > model.ShareAddressBookRuleRuleFullControl {
+		return "ParamsError", false
+	}
 
 	//check to_id
 	if t.Type == model.ShareAddressBookRuleTypePersonal {
@@ -107,12 +111,12 @@ func (abcr *AddressBookCollectionRule) CheckForm(u *model.User, t *model.Address
 			return "ItemNotFound", false
 		}
 		//非管理员不能分享给非本组织用户
-		if !*u.IsAdmin && tou.GroupId != u.GroupId {
+		if !service.AllService.UserService.IsAdmin(u) && tou.GroupId != u.GroupId {
 			return "NoAccess", false
 		}
 	} else if t.Type == model.ShareAddressBookRuleTypeGroup {
 		//非管理员不能分享给其他组
-		if !*u.IsAdmin && t.ToId != u.GroupId {
+		if !service.AllService.UserService.IsAdmin(u) && t.ToId != u.GroupId {
 			return "NoAccess", false
 		}
 
@@ -124,7 +128,7 @@ func (abcr *AddressBookCollectionRule) CheckForm(u *model.User, t *model.Address
 		return "ParamsError", false
 	}
 	// 重复检查
-	ex := service.AllService.AddressBookService.RuleInfoByToIdAndCid(t.Type, t.ToId, t.CollectionId)
+	ex := service.AllService.AddressBookService.RuleInfoByToIdAndCid(t.Type, t.ToId, t.CollectionId, t.UserId)
 	if t.Id == 0 && ex.Id > 0 {
 		return "ItemExists", false
 	}

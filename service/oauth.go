@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 	// "io"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -54,6 +55,10 @@ type OauthCacheItem struct {
 	// 回调完成后随机生成并写入 HttpOnly cookie 与缓存, bindConfirm 必须携带一致值,
 	// 保证"完成第三方回调的浏览器"与"确认绑定的浏览器"是同一个, 防止钓鱼绑定
 	BindToken string `json:"bind_token,omitempty"`
+	// LoginToken 浏览器 OIDC 登录的一次性绑定令牌(webadmin):
+	// 只有发起 OidcAuth 的浏览器才能轮询兑换 token, 防止 state 从 URL/历史/Referer
+	// 泄露后被第三方直接换走登录令牌。
+	LoginToken string `json:"login_token,omitempty"`
 }
 
 func (oci *OauthCacheItem) ToOauthUser() *model.OauthUser {
@@ -70,6 +75,10 @@ var OauthCache = &sync.Map{}
 // oauthTimers 保存每个 key 的过期定时器, 供 SetOauthCache 续期时取消旧定时器,
 // 避免"旧 TTL 提前删除续期后的新条目"(例如确认/回调续期后轮询窗口被截断)
 var oauthTimers = &sync.Map{}
+
+// oauthCacheMu 串行化缓存与定时器的更新, 防止旧定时器回调与新 SetOauthCache
+// 并发时误删续期后的新条目/新定时器。
+var oauthCacheMu sync.Mutex
 
 const (
 	OauthActionTypeLogin = "login"
@@ -92,25 +101,41 @@ func (os *OauthService) GetOauthCache(key string) *OauthCacheItem {
 }
 
 func (os *OauthService) SetOauthCache(key string, item *OauthCacheItem, expire uint) {
+	oauthCacheMu.Lock()
+	defer oauthCacheMu.Unlock()
 	// 续期前取消旧定时器, 防止旧 TTL 提前删除新条目
 	if t, ok := oauthTimers.Load(key); ok {
 		t.(*time.Timer).Stop()
 	}
 	OauthCache.Store(key, item)
-	if expire > 0 {
-		t := time.AfterFunc(time.Duration(expire)*time.Second, func() {
-			// 仅当缓存中仍是本条目时才删除(条目按指针比较),
-			// 防止与并发续期竞态时误删新条目
-			if cur, ok := OauthCache.Load(key); ok && cur == any(item) {
-				os.DeleteOauthCache(key)
+	if expire == 0 {
+		// 不设 TTL 时也要清掉已停止的旧定时器条目
+		oauthTimers.Delete(key)
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Duration(expire)*time.Second, func() {
+		oauthCacheMu.Lock()
+		defer oauthCacheMu.Unlock()
+		// 仅当缓存中仍是本条目时才删除(条目按指针比较),
+		// 防止与并发续期竞态时误删新条目
+		if cur, ok := OauthCache.Load(key); ok && cur == any(item) {
+			OauthCache.Delete(key)
+			if curTimer, ok := oauthTimers.Load(key); ok && curTimer == any(timer) {
 				oauthTimers.Delete(key)
 			}
-		})
-		oauthTimers.Store(key, t)
-	}
+		}
+	})
+	oauthTimers.Store(key, timer)
 }
 
 func (os *OauthService) DeleteOauthCache(key string) {
+	oauthCacheMu.Lock()
+	defer oauthCacheMu.Unlock()
+	// 停止并移除定时器, 否则已消费的 state 会在 oauthTimers 中永久残留
+	if t, ok := oauthTimers.LoadAndDelete(key); ok {
+		t.(*time.Timer).Stop()
+	}
 	OauthCache.Delete(key)
 }
 
@@ -121,13 +146,16 @@ const OauthBindCookieName = "oauth_bind_tk"
 // SetOauthBindCookie 在登录→绑定跳转时下发一次性绑定令牌(HttpOnly, SameSite=Lax, Secure),
 // 确保只有完成第三方回调的同一浏览器能调用 bindConfirm(防止钓鱼绑定)
 func SetOauthBindCookie(c *gin.Context, token string, maxAge int) {
+	// 仅在 HTTPS 下设置 Secure, 否则 HTTP 部署时浏览器不会回传该 cookie,
+	// 导致第三方账号绑定流程无法完成。
+	secure := c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     OauthBindCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -322,14 +350,19 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 		Logger.Warn("failed getting user info: ", err)
 		return errors.New("GetOauthUserInfoError"), nil
 	}
+	if resp.StatusCode != http.StatusOK {
+		Logger.Warn("oauth userinfo returned status: ", resp.Status)
+		resp.Body.Close()
+		return errors.New("GetOauthUserInfoError"), nil
+	}
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil {
 			Logger.Warn("failed closing response body: ", closeErr)
 		}
 	}()
 
-	// 解析用户信息
-	if err = json.NewDecoder(resp.Body).Decode(userData); err != nil {
+	// 解析用户信息(限制读取大小, 防止异常/恶意 IdP 返回超大响应)
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(userData); err != nil {
 		Logger.Warn("failed decoding user info: ", err)
 		return errors.New("DecodeOauthUserInfoError"), nil
 	}
@@ -388,6 +421,10 @@ func (os *OauthService) Callback(code, verifier, op, nonce string) (err error, o
 	default:
 		return errors.New("unsupported OAuth type"), nil
 	}
+	// open_id 为空会导致后续按空 open_id 查询绑定关系, 直接拒绝
+	if err == nil && (oauthUser == nil || oauthUser.OpenId == "") {
+		return errors.New("GetOauthUserInfoError"), nil
+	}
 	return err, oauthUser
 }
 
@@ -400,9 +437,37 @@ func (os *OauthService) UserThirdInfo(op string, openId string) *model.UserThird
 // BindOauthUser: Bind third party account
 func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string) error {
 	utr := &model.UserThird{}
+	if userId == 0 {
+		return errors.New("UserNotFound")
+	}
+	if oauthUser == nil || oauthUser.OpenId == "" {
+		return errors.New("GetOauthUserInfoError")
+	}
+	// 同一第三方身份的绑定串行化, 避免并发请求同时通过唯一性检查后写入重复记录
+	bindLockKey := "oauth_bind:" + op + ":" + oauthUser.OpenId
+	Lock.Lock(bindLockKey)
+	defer Lock.UnLock(bindLockKey)
+	// 同一用户同一 provider 也要串行化: 否则两个不同 openid 并发绑定时,
+	// 各自按 openid 加锁互不阻塞, 都能通过下面的 user_id+op 查重。
+	userBindLockKey := fmt.Sprintf("oauth_bind_user:%d:%s", userId, op)
+	Lock.Lock(userBindLockKey)
+	defer Lock.UnLock(userBindLockKey)
+	if u := AllService.UserService.InfoById(userId); u == nil || u.Id == 0 {
+		return errors.New("UserNotFound")
+	}
 	err, oauthType := os.GetTypeByOp(op)
 	if err != nil {
 		return err
+	}
+	// 同一用户同一 provider 只允许绑定一个第三方身份, 防止重复绑定后登录身份不确定
+	ex := &model.UserThird{}
+	DB.Where("user_id = ? and op = ?", userId, op).First(ex)
+	if ex.Id > 0 {
+		return errors.New("OauthHasBindOtherUser")
+	}
+	// 同一第三方身份也不能被两个本地账号绑定, 否则登录时无法确定归属
+	if bound := os.UserThirdInfo(op, oauthUser.OpenId); bound.Id > 0 {
+		return errors.New("OauthHasBindOtherUser")
 	}
 	utr.FromOauthUser(userId, oauthUser, oauthType, op)
 	return DB.Create(utr).Error
@@ -495,24 +560,41 @@ func (os *OauthService) IsOauthProviderExist(op string) bool {
 
 // Create 创建
 func (os *OauthService) Create(oauthInfo *model.Oauth) error {
+	if oauthInfo == nil {
+		return gorm.ErrInvalidValue
+	}
+	// 主键由数据库生成, 避免管理员接口提交 id 造成主键注入/覆盖
+	oauthInfo.Id = 0
+	if strings.TrimSpace(oauthInfo.ClientId) == "" || strings.TrimSpace(oauthInfo.ClientSecret) == "" {
+		return errors.New("InvalidOauthConfig")
+	}
 	err := oauthInfo.FormatOauthInfo()
 	if err != nil {
 		return err
 	}
-	res := DB.Create(oauthInfo).Error
-	return res
+	return DB.Create(oauthInfo).Error
 }
 func (os *OauthService) Delete(oauthInfo *model.Oauth) error {
+	if oauthInfo == nil || oauthInfo.Id == 0 {
+		return gorm.ErrInvalidValue
+	}
 	return DB.Delete(oauthInfo).Error
 }
 
 // Update 更新
 func (os *OauthService) Update(oauthInfo *model.Oauth) error {
-	err := oauthInfo.FormatOauthInfo()
-	if err != nil {
+	if oauthInfo == nil || oauthInfo.Id == 0 || os.InfoById(oauthInfo.Id).Id == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	if strings.TrimSpace(oauthInfo.ClientId) == "" || strings.TrimSpace(oauthInfo.ClientSecret) == "" {
+		return errors.New("InvalidOauthConfig")
+	}
+	if err := oauthInfo.FormatOauthInfo(); err != nil {
 		return err
 	}
-	return DB.Model(oauthInfo).Updates(oauthInfo).Error
+	// 使用 Select("*") 允许管理员清空 issuer/scopes 等可选字段;
+	// 主键/创建时间不允许被请求体覆盖
+	return DB.Model(oauthInfo).Select("*").Omit("id", "created_at").Updates(oauthInfo).Error
 }
 
 // GetOauthProviders 获取所有的provider
@@ -543,7 +625,7 @@ func (os *OauthService) getGithubPrimaryEmail(client *http.Client, githubUser *m
 		Verified bool   `json:"verified"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&emails); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&emails); err != nil {
 		return fmt.Errorf("failed to decode response: %w", err)
 	}
 

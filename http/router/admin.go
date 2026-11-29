@@ -27,6 +27,9 @@ func Init(g *gin.Engine) {
 	ConfigBind(adg)
 
 	adg.Use(middleware.BackendUserAuth())
+	// 退出登录必须在鉴权之后: Logout 依赖中间件写入的 curUser/token,
+	// 原先把路由注册在 LoginBind(未鉴权) 中, 导致 admin 退出时 token 从未被删除。
+	adg.POST("/logout", (&admin.Login{}).Logout)
 	//FileBind(adg)
 	UserBind(adg)
 	GroupBind(adg)
@@ -65,9 +68,8 @@ func RustdeskCmdBind(adg *gin.RouterGroup) {
 }
 func LoginBind(rg *gin.RouterGroup) {
 	cont := &admin.Login{}
-	rg.POST("/login", cont.Login)
-	rg.GET("/captcha", cont.Captcha)
-	rg.POST("/logout", cont.Logout)
+	rg.POST("/login", middleware.IPRateLimit(60), cont.Login)
+	rg.GET("/captcha", middleware.IPRateLimit(30), cont.Captcha)
 	rg.GET("/login-options", cont.LoginOptions)
 	// oauth 发起接口未认证, 按 IP 限流防止批量发起待确认登录(钓鱼/内存占用)
 	rg.POST("/oidc/auth", middleware.IPRateLimit(30), cont.OidcAuth)

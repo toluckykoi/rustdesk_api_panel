@@ -45,7 +45,7 @@ func (i *Index) Heartbeat(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{})
 		return
 	}
-	if info.Uuid == "" {
+	if info.Uuid == "" || info.Id == "" || len(info.Id) > 64 || len(info.Uuid) > 128 {
 		c.JSON(http.StatusOK, gin.H{})
 		return
 	}
@@ -54,9 +54,15 @@ func (i *Index) Heartbeat(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{})
 		return
 	}
+	// 心跳为未认证接口, 设备已有 uuid 时必须与请求一致, 否则可随意伪造任意设备的在线状态/IP;
+	// 历史数据 uuid 为空时放行, 避免升级后旧设备心跳全部失效
+	if peer.Uuid != "" && peer.Uuid != info.Uuid {
+		c.JSON(http.StatusOK, gin.H{})
+		return
+	}
 	//如果在40s以内则不更新
 	if time.Now().Unix()-peer.LastOnlineTime >= 30 {
-		upp := &model.Peer{RowId: peer.RowId, LastOnlineTime: time.Now().Unix(), LastOnlineIp: c.ClientIP()}
+		upp := &model.Peer{RowId: peer.RowId, LastOnlineTime: time.Now().Unix(), LastOnlineIp: truncateRunes(c.ClientIP(), 64)}
 		service.AllService.PeerService.Update(upp)
 	}
 	c.JSON(http.StatusOK, gin.H{})

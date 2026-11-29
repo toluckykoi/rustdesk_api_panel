@@ -162,3 +162,13 @@ other = "Register success, wait admin confirm."
 description = "Too many requests, please try again later."
 one = "Too many requests, please try again later."
 other = "Too many requests, please try again later."
+
+[GroupHasUsers]
+description = "Group still has users."
+one = "Group still has users, please move them to another group first."
+other = "Group still has users, please move them to another group first."
+
+[DefaultGroupCannotDelete]
+description = "Default group cannot be deleted."
+one = "The default group cannot be deleted."
+other = "The default group cannot be deleted."

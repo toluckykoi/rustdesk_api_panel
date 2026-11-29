@@ -37,6 +37,7 @@ func (is *ServerCmdService) Delete(u *model.ServerCmd) error {
 
 // Create
 func (is *ServerCmdService) Create(u *model.ServerCmd) error {
+	u.Id = 0
 	res := DB.Create(u).Error
 	return res
 }

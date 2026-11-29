@@ -4,8 +4,8 @@ import "github.com/lejianwen/rustdesk-api/v2/model"
 
 type GroupForm struct {
 	Id   uint   `json:"id"`
-	Name string `json:"name" validate:"required"`
-	Type int    `json:"type"`
+	Name string `json:"name" validate:"required,lte=64"`
+	Type int    `json:"type" validate:"required,oneof=1 2"`
 }
 
 func (gf *GroupForm) FromGroup(group *model.Group) *GroupForm {
@@ -25,7 +25,7 @@ func (gf *GroupForm) ToGroup() *model.Group {
 
 type DeviceGroupForm struct {
 	Id   uint   `json:"id"`
-	Name string `json:"name" validate:"required"`
+	Name string `json:"name" validate:"required,lte=64"`
 }
 
 func (gf *DeviceGroupForm) ToDeviceGroup() *model.DeviceGroup {

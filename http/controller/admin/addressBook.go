@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	_ "encoding/json"
 	"github.com/gin-gonic/gin"
@@ -66,6 +67,10 @@ func (ct *AddressBook) Create(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	if u := service.AllService.UserService.InfoById(t.UserId); u == nil || u.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
@@ -109,7 +114,7 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 	}
 	ul := len(f.UserIds)
 
-	if ul == 0 {
+	if ul == 0 || ul > 10000 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
@@ -140,9 +145,20 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 		if t.UserId == 0 {
 			continue
 		}
+		if service.AllService.UserService.InfoById(t.UserId).Id == 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 		ex := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(t.UserId, t.Id, t.CollectionId)
 		if ex.RowId == 0 {
-			service.AllService.AddressBookService.Create(t)
+			if err := service.AllService.AddressBookService.Create(t); err != nil {
+				response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+				return
+			}
 		}
 	}
 
@@ -186,14 +202,10 @@ func (ct *AddressBook) List(c *gin.Context) {
 			tx.Where("hostname like ?", "%"+utils.EscapeLike(query.Hostname)+"%")
 		}
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
-			tx.Where("collection_id = ?", query.CollectionId)
+			tx.Where("collection_id = ?", *query.CollectionId)
 		}
 	})
 
-	abCIds := make([]uint, 0)
-	for _, ab := range res.AddressBooks {
-		abCIds = append(abCIds, ab.CollectionId)
-	}
 	response.Success(c, res)
 }
 
@@ -229,8 +241,25 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		return
 	}
 	t := f.ToAddressBook()
+	// 未提交 user_id 时保留原归属, 避免把地址簿改成无主数据
+	if t.UserId == 0 {
+		t.UserId = ex.UserId
+	}
+	// 变更归属时校验目标用户存在, 避免写入孤儿数据
+	if t.UserId != ex.UserId {
+		u := service.AllService.UserService.InfoById(t.UserId)
+		if u == nil || u.Id == 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	}
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	// 同一用户同一地址簿下设备 id 不可重复
+	if dup := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(t.UserId, t.Id, t.CollectionId); dup.RowId > 0 && dup.RowId != t.RowId {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
 		return
 	}
 	err := service.AllService.AddressBookService.UpdateAll(t)
@@ -308,9 +337,14 @@ func (ct *AddressBook) ShareByWebClient(c *gin.Context) {
 	}
 	m := f.ToShareRecord()
 	m.UserId = u.Id
-	// 安全校验: 客户端提交的 Password 必须是 sha256 摘要的 base64(44 字符),
+	// 安全校验: 客户端提交的 Password 必须是 sha256 摘要的 base64(32 字节 -> 44 字符),
 	// 防止把明文密码直接存库; webclient v1 协议会将该哈希字节直接作为登录凭据
-	if len(m.Password) < 32 {
+	if len(m.Password) > 128 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	pwdBytes, pwdErr := base64.StdEncoding.DecodeString(m.Password)
+	if pwdErr != nil || len(pwdBytes) != 32 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
@@ -335,10 +369,18 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	if u := service.AllService.UserService.InfoById(f.UserId); u == nil || u.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if len(f.PeerIds) == 0 || len(f.PeerIds) > 10000 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 
 	if f.CollectionId != 0 {
-		collection := service.AllService.AddressBookService.CollectionInfoById(f.CollectionId)
-		if collection.Id == 0 {
+		// 集合必须属于目标用户, 否则会把地址写进他人的集合
+		if !service.AllService.AddressBookService.CheckCollectionOwner(f.UserId, f.CollectionId) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
@@ -353,7 +395,12 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		return
 	}
 
-	tags, _ := json.Marshal(f.Tags)
+	normalizedTags, err := service.NormalizeTags(f.Tags)
+	if err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	tags, _ := json.Marshal(normalizedTags)
 	for _, peer := range peers.Peers {
 		ab := service.AllService.AddressBookService.FromPeer(peer)
 		ab.Tags = tags
@@ -363,7 +410,10 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		if ex.RowId != 0 {
 			continue
 		}
-		service.AllService.AddressBookService.Create(ab)
+		if err := service.AllService.AddressBookService.Create(ab); err != nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			return
+		}
 	}
 	response.Success(c, nil)
 }

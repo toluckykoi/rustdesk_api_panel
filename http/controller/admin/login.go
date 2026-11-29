@@ -12,6 +12,7 @@ import (
 	adResp "github.com/lejianwen/rustdesk-api/v2/http/response/admin"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"github.com/lejianwen/rustdesk-api/v2/utils"
 )
 
 type Login struct {
@@ -47,6 +48,13 @@ func (ct *Login) Login(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	// 未认证入口: 限制用户名/密码长度, 防止超长输入进入限流键/数据库查询
+	if len(f.Username) > 255 || len(f.Password) > 1024 || len(f.Platform) > 64 ||
+		len(f.Captcha) > 64 || len(f.CaptchaId) > 128 {
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
@@ -66,6 +74,8 @@ func (ct *Login) Login(c *gin.Context) {
 	// 检查是否需要验证码
 	if needCaptcha {
 		if f.CaptchaId == "" || f.Captcha == "" || !loginLimiter.VerifyCaptcha(f.CaptchaId, f.Captcha) {
+			// 验证码失败同样计入失败次数, 防止无限次换验证码暴力尝试
+			loginLimiter.RecordFailedLogin(clientIp, f.Username)
 			response.Fail(c, 101, response.TranslateMsg(c, "CaptchaError"))
 			return
 		}
@@ -85,7 +95,10 @@ func (ct *Login) Login(c *gin.Context) {
 	}
 
 	if !service.AllService.UserService.CheckUserEnable(u) {
-		if needCaptcha {
+		// 禁用账号同样计入失败次数, 防止无限猜测密码后等账号启用再登录
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
+		// 本次失败可能刚好达到验证码阈值, 需重新计算, 否则前端不会拉取验证码
+		if _, needCaptcha = loginLimiter.LoginSecurityStatus(clientIp, f.Username); needCaptcha {
 			response.Fail(c, 110, response.TranslateMsg(c, "UserDisabled"))
 			return
 		}
@@ -93,7 +106,7 @@ func (ct *Login) Login(c *gin.Context) {
 		return
 	}
 
-	ut := service.AllService.UserService.Login(u, &model.LoginLog{
+	ut, token := service.AllService.UserService.Login(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   model.LoginLogClientWebAdmin,
 		Uuid:     "", //must be empty
@@ -102,22 +115,26 @@ func (ct *Login) Login(c *gin.Context) {
 		Platform: f.Platform,
 	})
 
+	if ut == nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "LoginFailed"))
+		return
+	}
 	// 登录成功，清除登录限制
 	loginLimiter.RemoveLoginAttempts(clientIp, f.Username)
-	responseLoginSuccess(c, u, ut.Token)
+	responseLoginSuccess(c, u, token)
 }
 func (ct *Login) Captcha(c *gin.Context) {
 	loginLimiter := global.LoginLimiter
 	clientIp := c.ClientIP()
-	banned, needCaptcha := loginLimiter.CheckSecurityStatus(clientIp)
+	banned, _ := loginLimiter.CheckSecurityStatus(clientIp)
 	if banned {
 		response.Fail(c, 101, response.TranslateMsg(c, "LoginBanned"))
 		return
 	}
-	if !needCaptcha {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoCaptchaRequired"))
-		return
-	}
+	// 只要未被封禁就允许签发验证码:
+	// 用户名维度的失败次数也会触发验证码(LoginSecurityStatus), 但该端点拿不到用户名,
+	// 若在这里按 IP 的 needCaptcha 拒绝, 干净 IP 会取不到验证码导致合法用户无法登录。
+	// 签发频率由路由上的 IPRateLimit(30/min) 限制。
 	err, captcha := loginLimiter.RequireCaptcha()
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "CaptchaError")+err.Error())
@@ -147,9 +164,10 @@ func (ct *Login) Captcha(c *gin.Context) {
 // @Router /admin/logout [post]
 func (ct *Login) Logout(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
-	token, ok := c.Get("token")
-	if ok {
-		service.AllService.UserService.Logout(u, token.(string))
+	if token, ok := c.Get("token"); ok {
+		if tok, ok := token.(string); ok && tok != "" {
+			service.AllService.UserService.Logout(u, tok)
+		}
 	}
 	response.Success(c, nil)
 }
@@ -197,6 +215,12 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	// 未认证入口: 限制进入 OAuth 缓存的字段长度
+	if len(f.Op) > 32 || len(f.Id) > 64 || len(f.Uuid) > 128 ||
+		len(f.DeviceInfo.Type) > 32 || len(f.DeviceInfo.Name) > 255 || len(f.DeviceInfo.Os) > 64 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 
 	err, state, verifier, nonce, url := service.AllService.OauthService.BeginAuth(f.Op)
 	if err != nil {
@@ -204,17 +228,21 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 		return
 	}
 
+	loginToken := utils.RandomString(32)
 	service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
 		Action:     service.OauthActionTypeLogin,
 		Op:         f.Op,
 		Id:         f.Id,
 		DeviceType: "webadmin",
 		// DeviceOs: ct.Platform(c),
-		DeviceOs: f.DeviceInfo.Os,
-		Uuid:     f.Uuid,
-		Verifier: verifier,
-		Nonce:    nonce,
+		DeviceOs:   f.DeviceInfo.Os,
+		Uuid:       f.Uuid,
+		Verifier:   verifier,
+		Nonce:      nonce,
+		LoginToken: loginToken,
 	}, 5*60)
+	// 把 state 绑定到发起登录的浏览器, /auth-query 必须带回同一 cookie
+	service.SetOauthBindCookie(c, loginToken, 5*60)
 
 	response.Success(c, gin.H{
 		"code": state,
@@ -233,11 +261,11 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 // @Router /admin/oidc/auth-query [get]
 func (ct *Login) OidcAuthQuery(c *gin.Context) {
 	o := &api.Oauth{}
-	u, ut := o.OidcAuthQueryPre(c)
-	if ut == nil {
+	u, ut, token := o.OidcAuthQueryPre(c)
+	if u == nil || ut == nil {
 		return
 	}
-	responseLoginSuccess(c, u, ut.Token)
+	responseLoginSuccess(c, u, token)
 }
 
 func responseLoginSuccess(c *gin.Context, u *model.User, token string) {

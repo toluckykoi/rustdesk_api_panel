@@ -7,14 +7,16 @@ import (
 type UserForm struct {
 	Id       uint   `json:"id"`
 	Username string `json:"username" validate:"required,gte=2,lte=32"`
-	Email    string `json:"email"` //validate:"required,email" email不强制
+	Email    string `json:"email" validate:"omitempty,lte=255"` //validate:"required,email" email不强制
 	//Password string           `json:"password" validate:"required,gte=4,lte=20"`
-	Nickname string           `json:"nickname"`
-	Avatar   string           `json:"avatar"`
+	Nickname string `json:"nickname" validate:"omitempty,lte=64"`
+	// Password 仅创建用户时使用; 为空时由服务端生成随机密码
+	Password string           `json:"password" validate:"omitempty,gte=8,lte=32"`
+	Avatar   string           `json:"avatar" validate:"omitempty,lte=512"`
 	GroupId  uint             `json:"group_id" validate:"required"`
 	IsAdmin  *bool            `json:"is_admin" `
-	Status   model.StatusCode `json:"status" validate:"required,gte=0"`
-	Remark   string           `json:"remark"`
+	Status   model.StatusCode `json:"status" validate:"required,gte=1,lte=2"`
+	Remark   string           `json:"remark" validate:"omitempty,lte=1024"`
 }
 
 func (uf *UserForm) FromUser(user *model.User) *UserForm {
@@ -54,12 +56,13 @@ type UserQuery struct {
 }
 type UserPasswordForm struct {
 	Id       uint   `json:"id" validate:"required"`
-	Password string `json:"password" validate:"required,gte=4,lte=32"`
+	Password string `json:"password" validate:"required,gte=8,lte=32"`
 }
 
 type ChangeCurPasswordForm struct {
-	OldPassword string `json:"old_password" validate:"required,gte=4,lte=32"`
-	NewPassword string `json:"new_password" validate:"required,gte=4,lte=32"`
+	// OAuth/LDAP 用户本地密码为空时无需旧密码, 由控制器按账号状态决定是否必填。
+	OldPassword string `json:"old_password" validate:"omitempty,gte=4,lte=32"`
+	NewPassword string `json:"new_password" validate:"required,gte=8,lte=32"`
 }
 type GroupUsersQuery struct {
 	IsMy   int  `json:"is_my"`
@@ -68,12 +71,12 @@ type GroupUsersQuery struct {
 
 type RegisterForm struct {
 	Username        string `json:"username" validate:"required,gte=2,lte=32"`
-	Email           string `json:"email"` // validate:"required,email"
-	Password        string `json:"password" validate:"required,gte=4,lte=32"`
-	ConfirmPassword string `json:"confirm_password" validate:"required,gte=4,lte=32"`
+	Email           string `json:"email" validate:"omitempty,lte=255"` // validate:"required,email"
+	Password        string `json:"password" validate:"required,gte=8,lte=32"`
+	ConfirmPassword string `json:"confirm_password" validate:"required,gte=8,lte=32"`
 	// 失败次数达到阈值后需要携带验证码, 可选字段
-	Captcha   string `json:"captcha,omitempty"`
-	CaptchaId string `json:"captcha_id,omitempty"`
+	Captcha   string `json:"captcha,omitempty" validate:"omitempty,lte=64"`
+	CaptchaId string `json:"captcha_id,omitempty" validate:"omitempty,lte=128"`
 }
 
 type UserTokenBatchDeleteForm struct {

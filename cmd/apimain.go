@@ -39,6 +39,8 @@ const jwtKeyFile = "./data/jwt.key"
 func loadOrCreateJwtKey() string {
 	if b, err := os.ReadFile(jwtKeyFile); err == nil {
 		if key := strings.TrimSpace(string(b)); key != "" {
+			// 兼容历史版本可能创建的宽松权限
+			_ = os.Chmod(jwtKeyFile, 0600)
 			return key
 		}
 	}
@@ -306,7 +308,9 @@ func DatabaseAutoUpdate() {
 				}
 			}()
 
-			err = dbWithoutDB.Exec("CREATE DATABASE IF NOT EXISTS " + dbName + " DEFAULT CHARSET utf8mb4").Error
+			// 数据库名来自配置, 仍按标识符转义, 避免特殊字符破坏 DDL
+			safeDbName := strings.ReplaceAll(dbName, "`", "``")
+			err = dbWithoutDB.Exec("CREATE DATABASE IF NOT EXISTS `" + safeDbName + "` DEFAULT CHARSET utf8mb4").Error
 			if err != nil {
 				global.Logger.Error(err)
 				return

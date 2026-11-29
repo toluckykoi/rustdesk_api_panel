@@ -23,6 +23,7 @@ type AddressBookForm struct {
 	Online           bool     `json:"online"`
 	LoginName        string   `json:"loginName" `
 	SameServer       bool     `json:"sameServer"`
+	Note             string   `json:"note"`
 	CollectionId     uint     `json:"collection_id"`
 }
 
@@ -47,6 +48,7 @@ func (a AddressBookForm) ToAddressBook() *model.AddressBook {
 		Online:           a.Online,
 		LoginName:        a.LoginName,
 		SameServer:       a.SameServer,
+		Note:             a.Note,
 		CollectionId:     a.CollectionId,
 	}
 
@@ -74,6 +76,7 @@ func (a AddressBookForm) ToAddressBooks() []*model.AddressBook {
 			Online:           a.Online,
 			LoginName:        a.LoginName,
 			SameServer:       a.SameServer,
+			Note:             a.Note,
 			CollectionId:     a.CollectionId,
 		})
 	}
@@ -95,7 +98,7 @@ type ShareByWebClientForm struct {
 	PasswordType string `json:"password_type" validate:"required,oneof=once fixed"` //只能是once,fixed
 	// Password 前端提交的 sha256(明文密码+salt) 摘要的 base64 编码, 服务端不再接触明文密码
 	Password string `json:"password" validate:"required"`
-	Expire   int64  `json:"expire"`
+	Expire   int64  `json:"expire" validate:"gte=0,lte=31536000"`
 }
 
 func (sbwcf ShareByWebClientForm) ToShareRecord() *model.ShareRecord {

@@ -7,6 +7,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/service"
 	"github.com/lejianwen/rustdesk-api/v2/utils"
 	"gorm.io/gorm"
+	"strings"
 	"time"
 )
 
@@ -53,7 +54,11 @@ func (ct *Peer) List(c *gin.Context) {
 			tx.Where("hostname like ?", "%"+utils.EscapeLike(query.Hostname)+"%")
 		}
 		if query.Uuids != "" {
-			tx.Where("uuid in (?)", query.Uuids)
+			uuids := strings.Split(query.Uuids, ",")
+			if len(uuids) > 1000 {
+				uuids = uuids[:1000]
+			}
+			tx.Where("uuid in (?)", uuids)
 		}
 	})
 	response.Success(c, res)

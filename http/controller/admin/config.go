@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"html"
+
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/global"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
@@ -90,7 +92,7 @@ func (co *Config) AdminConfig(c *gin.Context) {
 	}
 
 	//replace {{username}} to username
-	hello = strings.Replace(hello, "{{username}}", u.Username, -1)
+	hello = strings.Replace(hello, "{{username}}", html.EscapeString(u.Username), -1)
 	response.Success(c, &gin.H{
 		"title":   global.Config.Admin.Title,
 		"hello":   hello,
