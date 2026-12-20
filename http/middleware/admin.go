@@ -31,9 +31,17 @@ func BackendUserAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if !service.AllService.ServerService.UserServerEnabled(user) {
+			c.JSON(401, gin.H{
+				"error": "ServerDisabled",
+			})
+			c.Abort()
+			return
+		}
 
 		c.Set("curUser", user)
 		c.Set("token", token)
+		c.Set(service.CtxCurServerKey, service.AllService.ServerService.ForUser(user))
 		//如果时间小于1天,token自动续期
 		service.AllService.UserService.AutoRefreshAccessToken(ut)
 

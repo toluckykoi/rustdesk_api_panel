@@ -103,6 +103,24 @@ func (l *Login) Login(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "UserDisabled"))
 		return
 	}
+	if !service.AllService.ServerService.UserServerEnabled(u) {
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
+		response.Error(c, response.TranslateMsg(c, "ServerDisabled"))
+		return
+	}
+
+	// 通过 /s/:code/api/login 指定服务端登录时, 账号必须属于该服务端(超级管理员除外),
+	// 防止用一个服务端的账号在另一个服务端的入口登录并拿到该服务端的令牌。
+	serverId := uint(0)
+	if srv, explicit := service.AllService.ServerService.ExplicitServer(c); explicit {
+		serverId = srv.Id
+		if !service.AllService.ServerService.IsSuperAdmin(u) &&
+			service.AllService.ServerService.UserServerId(u) != srv.Id {
+			loginLimiter.RecordFailedLogin(clientIp, f.Username)
+			response.Error(c, response.TranslateMsg(c, "UsernameOrPasswordError"))
+			return
+		}
+	}
 
 	//根据refer判断是webclient还是app
 	ref := c.GetHeader("referer")
@@ -112,6 +130,7 @@ func (l *Login) Login(c *gin.Context) {
 
 	ut, token := service.AllService.UserService.Login(u, &model.LoginLog{
 		UserId:   u.Id,
+		ServerId: serverId,
 		Client:   f.DeviceInfo.Type,
 		DeviceId: f.Id,
 		Uuid:     f.Uuid,

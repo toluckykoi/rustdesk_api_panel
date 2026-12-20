@@ -26,7 +26,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const DatabaseVersion = 266
+const DatabaseVersion = 267
 
 // AppVersion 整体软件版本号, 构建时通过 -ldflags "-X main.AppVersion=vX.Y.Z" 注入;
 // 为空时回退读取 resources/version 文件
@@ -346,9 +346,69 @@ func DatabaseAutoUpdate() {
 		if v.Version < 246 {
 			db.Exec("update oauths set issuer = 'https://accounts.google.com' where op = 'google' and issuer is null")
 		}
+		// 267迁移: 多服务端支持, 历史数据归入默认服务端, 历史管理员保持全局(server_id=0)
+		if v.Version < 267 {
+			sid := defaultServerId
+			if sid == 0 {
+				sid = ensureDefaultServer().Id
+			}
+			db.Model(&model.User{}).Where("server_id = 0 and is_admin = ?", false).Update("server_id", sid)
+			db.Model(&model.Peer{}).Where("server_id = 0").Update("server_id", sid)
+			db.Model(&model.LoginLog{}).Where("server_id = 0").Update("server_id", sid)
+			db.Model(&model.ShareRecord{}).Where("server_id = 0").Update("server_id", sid)
+			db.Model(&model.AuditConn{}).Where("server_id = 0").Update("server_id", sid)
+			db.Model(&model.AuditFile{}).Where("server_id = 0").Update("server_id", sid)
+			db.Model(&model.AuditAlarm{}).Where("server_id = 0").Update("server_id", sid)
+			db.Model(&model.ServerCmd{}).Where("server_id = 0").Update("server_id", sid)
+		}
 	}
 
 }
+
+// defaultServerId 记录默认服务端ID, 供迁移回填使用
+var defaultServerId uint
+
+// ensureDefaultServer 确保至少存在一个默认服务端(首次启动/升级时从全局配置生成)
+func ensureDefaultServer() *model.Server {
+	s := &model.Server{}
+	global.DB.Order("id asc").First(s)
+	if s.Id != 0 {
+		defaultServerId = s.Id
+		return s
+	}
+	idPort := global.Config.Admin.IdServerPort - 1
+	if idPort <= 0 {
+		idPort = config.DefaultIdServerPort - 1
+	}
+	relayPort := global.Config.Admin.RelayServerPort
+	if relayPort <= 0 {
+		relayPort = config.DefaultRelayServerPort
+	}
+	s = &model.Server{
+		Name:                      "Default",
+		Code:                      model.ServerDefaultCode,
+		IdServer:                  global.Config.Rustdesk.IdServer,
+		RelayServer:               global.Config.Rustdesk.RelayServer,
+		ApiServer:                 global.Config.Rustdesk.ApiServer,
+		Key:                       global.Config.Rustdesk.Key,
+		KeyFile:                   global.Config.Rustdesk.KeyFile,
+		Personal:                  global.Config.Rustdesk.Personal,
+		WebclientMagicQueryonline: global.Config.Rustdesk.WebclientMagicQueryonline,
+		WsHost:                    global.Config.Rustdesk.WsHost,
+		CmdHost:                   "",
+		CmdIdPort:                 idPort,
+		CmdRelayPort:              relayPort,
+		Status:                    model.COMMON_STATUS_ENABLE,
+	}
+	if err := global.DB.Create(s).Error; err != nil {
+		global.Logger.Error("create default server err :=>", err)
+		return s
+	}
+	defaultServerId = s.Id
+	global.Logger.Infof("default server created, id=%d code=%s", s.Id, s.Code)
+	return s
+}
+
 func Migrate(version uint) {
 	global.Logger.Info("Migrating....", version)
 	err := global.DB.AutoMigrate(
@@ -370,11 +430,14 @@ func Migrate(version uint) {
 		&model.AddressBookCollectionRule{},
 		&model.ServerCmd{},
 		&model.DeviceGroup{},
+		&model.Server{},
 	)
 	if err != nil {
 		global.Logger.Error("migrate err :=>", err)
 	}
 	global.DB.Create(&model.Version{Version: version})
+	// 确保默认服务端存在(新装与升级都需要)
+	ensureDefaultServer()
 	//如果是初次则创建一个默认用户
 	var vc int64
 	global.DB.Model(&model.Version{}).Count(&vc)

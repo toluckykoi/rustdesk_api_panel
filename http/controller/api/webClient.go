@@ -24,6 +24,8 @@ type WebClient struct {
 // @Security token
 func (i *WebClient) ServerConfig(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
+	srvSvc := service.AllService.ServerService
+	srv := srvSvc.CurServer(c)
 
 	peers := map[string]*api.WebClientPeerPayload{}
 	abs := service.AllService.AddressBookService.ListByUserIdAndCollectionId(u.Id, 0, 1, 10000)
@@ -35,8 +37,8 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 	response.Success(
 		c,
 		gin.H{
-			"id_server": global.Config.Rustdesk.IdServer,
-			"key":       global.Config.Rustdesk.Key,
+			"id_server": srv.IdServer,
+			"key":       srvSvc.Key(srv),
 			"peers":     peers,
 		},
 	)
@@ -99,9 +101,20 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 	pp.FromShareRecord(sr)
 	pp.Info.Username = ab.Username
 	pp.Info.Hostname = ab.Hostname
+	srvSvc := service.AllService.ServerService
+	if explicitSrv, explicit := srvSvc.ExplicitServer(c); explicit && sr.ServerId != 0 && sr.ServerId != explicitSrv.Id {
+		response.Fail(c, 101, "share not found")
+		return
+	}
+	srv := srvSvc.DefaultServer()
+	if sr.ServerId != 0 {
+		if s := srvSvc.Info(sr.ServerId); s.Id != 0 {
+			srv = s
+		}
+	}
 	response.Success(c, gin.H{
-		"id_server": global.Config.Rustdesk.IdServer,
-		"key":       global.Config.Rustdesk.Key,
+		"id_server": srv.IdServer,
+		"key":       srvSvc.Key(srv),
 		"peer":      pp,
 	})
 }
@@ -117,11 +130,13 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 // @Router /server-config-v2 [get]
 // @Security token
 func (i *WebClient) ServerConfigV2(c *gin.Context) {
+	srvSvc := service.AllService.ServerService
+	srv := srvSvc.CurServer(c)
 	response.Success(
 		c,
 		gin.H{
-			"id_server": global.Config.Rustdesk.IdServer,
-			"key":       global.Config.Rustdesk.Key,
+			"id_server": srv.IdServer,
+			"key":       srvSvc.Key(srv),
 		},
 	)
 }

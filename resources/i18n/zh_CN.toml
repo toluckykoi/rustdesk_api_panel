@@ -174,3 +174,73 @@ other = "该分组下仍有用户，请先将用户移至其他分组。"
 description = "Default group cannot be deleted."
 one = "默认分组不能删除。"
 other = "默认分组不能删除。"
+
+[ServerDisabled]
+description = "ServerDisabled"
+one = "该账号所属的服务端已被禁用，请联系管理员。"
+other = "该账号所属的服务端已被禁用，请联系管理员。"
+
+[ServerRequired]
+description = "ServerRequired"
+one = "必须选择所属服务端。"
+other = "必须选择所属服务端。"
+
+[ServerNotFound]
+description = "ServerNotFound"
+one = "服务端不存在。"
+other = "服务端不存在。"
+
+[ServerCodeExists]
+description = "ServerCodeExists"
+one = "服务端标识已存在。"
+other = "服务端标识已存在。"
+
+[ServerNameRequired]
+description = "ServerNameRequired"
+one = "服务端名称不能为空。"
+other = "服务端名称不能为空。"
+
+[ServerNameTooLong]
+description = "ServerNameTooLong"
+one = "服务端名称过长。"
+other = "服务端名称过长。"
+
+[ServerCodeRequired]
+description = "ServerCodeRequired"
+one = "服务端标识不能为空。"
+other = "服务端标识不能为空。"
+
+[ServerCodeInvalid]
+description = "ServerCodeInvalid"
+one = "服务端标识格式不正确，仅支持字母、数字、下划线和短横线，长度 1-32 位。"
+other = "服务端标识格式不正确，仅支持字母、数字、下划线和短横线，长度 1-32 位。"
+
+[ServerPortInvalid]
+description = "ServerPortInvalid"
+one = "服务端端口无效，范围应为 0-65535。"
+other = "服务端端口无效，范围应为 0-65535。"
+
+[DefaultServerCodeImmutable]
+description = "DefaultServerCodeImmutable"
+one = "默认服务端的标识不能修改。"
+other = "默认服务端的标识不能修改。"
+
+[DefaultServerCannotDelete]
+description = "DefaultServerCannotDelete"
+one = "默认服务端不能删除。"
+other = "默认服务端不能删除。"
+
+[ServerHasUsers]
+description = "ServerHasUsers"
+one = "该服务端下仍有用户，无法删除。"
+other = "该服务端下仍有用户，无法删除。"
+
+[ServerHasPeers]
+description = "ServerHasPeers"
+one = "该服务端下仍有设备，无法删除。"
+other = "该服务端下仍有设备，无法删除。"
+
+[CrossServerNotAllowed]
+description = "CrossServerNotAllowed"
+one = "不允许跨服务端操作。"
+other = "不允许跨服务端操作。"

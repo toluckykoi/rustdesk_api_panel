@@ -19,7 +19,16 @@ func ApiInit(g *gin.Engine) {
 	// 加载 HTML 模板
 	g.LoadHTMLGlob("resources/templates/*")
 
-	frg := g.Group("/api")
+	// 默认 /api 与多服务端 /s/:code/api 注册同一套客户端接口
+	// 客户端在配置 api-server 时使用 https://<panel>/s/<code>, 即可按服务端获取配置/登录/心跳
+	for _, prefix := range []string{"/api", "/s/:code/api"} {
+		frg := g.Group(prefix)
+		frg.Use(middleware.ResolveServer())
+		registerApiRoutes(frg)
+	}
+}
+
+func registerApiRoutes(frg *gin.RouterGroup) {
 
 	{
 		i := &api.Index{}
@@ -120,7 +129,6 @@ func ApiInit(g *gin.Engine) {
 
 	PersonalRoutes(frg)
 	// 上传目录不对外提供静态访问: /upload 路由未认证且与上传写入目录(resources/upload)错位, 存在目录遍历与越权读取风险, 已移除
-	_ = g
 }
 
 func PersonalRoutes(frg *gin.RouterGroup) {

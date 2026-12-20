@@ -4,15 +4,24 @@ import * as globals from "./globals";
 
 type Keys = "message" | "open" | "close" | "error";
 
+// 等待队列项：收到下一条消息或连接状态变化时唤醒
+type Waiter = {
+  resolve: (v: rendezvous.RendezvousMessage | message.Message) => void;
+  reject: (e: any) => void;
+  timer: any;
+};
+
 export default class Websock {
   _websocket: WebSocket;
   _eventHandlers: { [key in Keys]: Function };
   _buf: (rendezvous.RendezvousMessage | message.Message)[];
+  _waiters: Waiter[];
   _status: any;
   _latency: number;
   _secretKey: [Uint8Array, number, number] | undefined;
   _uri: string;
   _isRendezvous: boolean;
+  _closed: boolean;
 
   constructor(uri: string, isRendezvous: boolean = true) {
     this._eventHandlers = {
@@ -24,6 +33,8 @@ export default class Websock {
     this._uri = uri;
     this._status = "";
     this._buf = [];
+    this._waiters = [];
+    this._closed = false;
     this._websocket = new WebSocket(uri);
     this._websocket.onmessage = this._recv_message.bind(this);
     this._websocket.binaryType = "arraybuffer";
@@ -33,6 +44,11 @@ export default class Websock {
 
   latency(): number {
     return this._latency;
+  }
+
+  // 已排队待发送的字节数: 用于文件传输等大流量场景做背压
+  bufferedAmount(): number {
+    return this._websocket ? this._websocket.bufferedAmount : 0;
   }
 
   setSecretKey(key: Uint8Array) {
@@ -78,12 +94,17 @@ export default class Websock {
 
   async open(timeout: number = 12000): Promise<Websock> {
     return new Promise((resolve, reject) => {
-      setTimeout(() => {
-        if (this._status != "open") {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
           reject(this._status || "Timeout");
         }
       }, timeout);
       this._websocket.onopen = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         this._latency = new Date().getTime() - this._latency;
         this._status = "open";
         console.debug(">> WebSock.onopen");
@@ -98,59 +119,86 @@ export default class Websock {
         resolve(this);
       };
       this._websocket.onclose = (e) => {
-        if (this._status == "open") {
-          // e.code 1000 means that the connection was closed normally.
-          //
-        }
         this._status = e;
+        this._flushWaiters();
         console.error("WebSock.onclose: ");
         console.error(e);
         this._eventHandlers.close(e);
-        reject("Reset by the peer");
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject("Reset by the peer");
+        }
       };
       this._websocket.onerror = (e: any) => {
         if (!this._status) {
-          reject("Failed to connect to " + (this._isRendezvous ? "rendezvous" : "relay") + " server");
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(
+              "Failed to connect to " +
+                (this._isRendezvous ? "rendezvous" : "relay") +
+                " server"
+            );
+          }
           return;
         }
         this._status = e;
-        console.error("WebSock.onerror: ")
+        this._flushWaiters();
+        console.error("WebSock.onerror: ");
         console.error(e);
         this._eventHandlers.error(e);
       };
     });
   }
 
+  // 事件驱动取消息：有缓存立即返回，否则挂起等待，避免 1ms 轮询空转
   async next(
     timeout = 12000
   ): Promise<rendezvous.RendezvousMessage | message.Message> {
-    const func = (
-      resolve: (value: rendezvous.RendezvousMessage | message.Message) => void,
-      reject: (reason: any) => void,
-      tm0: number
-    ) => {
-      if (this._buf.length) {
-        resolve(this._buf[0]);
-        this._buf.splice(0, 1);
-      } else {
-        if (this._status != "open") {
-          reject(this._status);
-          return;
-        }
-        if (new Date().getTime() > tm0 + timeout) {
-          reject("Timeout");
-        } else {
-          setTimeout(() => func(resolve, reject, tm0), 1);
-        }
-      }
-    };
+    if (this._buf.length) {
+      return this._buf.shift()!;
+    }
+    if (this._status != "open") {
+      return Promise.reject(this._status);
+    }
     return new Promise((resolve, reject) => {
-      func(resolve, reject, new Date().getTime());
+      const waiter: Waiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          const i = this._waiters.indexOf(waiter);
+          if (i >= 0) this._waiters.splice(i, 1);
+          reject("Timeout");
+        }, timeout),
+      };
+      this._waiters.push(waiter);
     });
+  }
+
+  // 有新消息/状态变化时唤醒等待者：有消息先满足，连接已断则拒绝，否则继续等待
+  _flushWaiters() {
+    if (!this._waiters.length) return;
+    const connected = this._status === "open";
+    const remain: Waiter[] = [];
+    for (const w of this._waiters) {
+      if (this._buf.length) {
+        clearTimeout(w.timer);
+        w.resolve(this._buf.shift()!);
+      } else if (!connected) {
+        clearTimeout(w.timer);
+        w.reject(this._status);
+      } else {
+        remain.push(w);
+      }
+    }
+    this._waiters = remain;
   }
 
   close() {
     this._status = "";
+    this._closed = true;
+    this._flushWaiters();
     if (this._websocket) {
       if (
         this._websocket.readyState === WebSocket.OPEN ||
@@ -177,6 +225,7 @@ export default class Websock {
           ? this.parseRendezvous(bytes)
           : this.parseMessage(bytes)
       );
+      this._flushWaiters();
     }
     this._eventHandlers.message(e.data);
   }

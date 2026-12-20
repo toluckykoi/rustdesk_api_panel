@@ -37,6 +37,7 @@ func (abcr *AddressBookCollectionRule) List(c *gin.Context) {
 	}
 
 	res := service.AllService.AddressBookService.ListRules(query.Page, query.PageSize, func(tx *gorm.DB) {
+		scopeUserWhere(c, tx, "user_id")
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
@@ -62,7 +63,7 @@ func (abcr *AddressBookCollectionRule) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
 	t := service.AllService.AddressBookService.RuleInfoById(uint(iid))
-	if t.Id > 0 {
+	if t.Id > 0 && userInScope(c, t.UserId) {
 		response.Success(c, t)
 		return
 	}
@@ -97,6 +98,10 @@ func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
 	}
 	t := f
 	t.Id = 0 // 主键由数据库生成, 避免客户端用已有 id 绕过重复校验
+	if !userInScope(c, t.UserId) {
+		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
 	msg, res := abcr.CheckForm(t)
 	if !res {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))
@@ -114,7 +119,8 @@ func (abcr *AddressBookCollectionRule) CheckForm(t *model.AddressBookCollectionR
 	if t.UserId == 0 {
 		return "ParamsError", false
 	}
-	if service.AllService.UserService.InfoById(t.UserId).Id == 0 {
+	owner := service.AllService.UserService.InfoById(t.UserId)
+	if owner.Id == 0 {
 		return "ItemNotFound", false
 	}
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
@@ -132,6 +138,9 @@ func (abcr *AddressBookCollectionRule) CheckForm(t *model.AddressBookCollectionR
 		tou := service.AllService.UserService.InfoById(t.ToId)
 		if tou.Id == 0 {
 			return "ItemNotFound", false
+		}
+		if service.AllService.ServerService.UserServerId(owner) != service.AllService.ServerService.UserServerId(tou) {
+			return "CrossServerNotAllowed", false
 		}
 	} else if t.Type == model.ShareAddressBookRuleTypeGroup {
 		tog := service.AllService.GroupService.InfoById(t.ToId)
@@ -179,7 +188,7 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 		return
 	}
 	ex := service.AllService.AddressBookService.RuleInfoById(f.Id)
-	if ex.Id == 0 {
+	if ex.Id == 0 || !userInScope(c, ex.UserId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -223,7 +232,7 @@ func (abcr *AddressBookCollectionRule) Delete(c *gin.Context) {
 		return
 	}
 	ex := service.AllService.AddressBookService.RuleInfoById(f.Id)
-	if ex.Id == 0 {
+	if ex.Id == 0 || !userInScope(c, ex.UserId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}

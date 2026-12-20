@@ -11,15 +11,23 @@ import (
 type PeerService struct {
 }
 
-// FindById 根据id查找
-func (ps *PeerService) FindById(id string) *model.Peer {
+// FindById 根据id查找; 可选按服务端隔离
+func (ps *PeerService) FindById(id string, serverId ...uint) *model.Peer {
 	p := &model.Peer{}
-	DB.Where("id = ?", id).First(p)
+	tx := DB.Where("id = ?", id)
+	if len(serverId) > 0 && serverId[0] > 0 {
+		tx = tx.Where("server_id = ?", serverId[0])
+	}
+	tx.First(p)
 	return p
 }
-func (ps *PeerService) FindByUuid(uuid string) *model.Peer {
+func (ps *PeerService) FindByUuid(uuid string, serverId ...uint) *model.Peer {
 	p := &model.Peer{}
-	DB.Where("uuid = ?", uuid).First(p)
+	tx := DB.Where("uuid = ?", uuid)
+	if len(serverId) > 0 && serverId[0] > 0 {
+		tx = tx.Where("server_id = ?", serverId[0])
+	}
+	tx.First(p)
 	return p
 }
 func (ps *PeerService) InfoByRowId(id uint) *model.Peer {
@@ -35,16 +43,20 @@ func (ps *PeerService) FindByUserIdAndUuid(uuid string, userId uint) *model.Peer
 	return p
 }
 
-// UuidBindUserId 绑定用户id
-func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint) {
+// UuidBindUserId 绑定用户id; 可选按服务端隔离
+func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint, serverId ...uint) {
 	if deviceId == "" || uuid == "" {
 		return
 	}
-	peer := ps.FindByUuid(uuid)
+	sid := uint(0)
+	if len(serverId) > 0 {
+		sid = serverId[0]
+	}
+	peer := ps.FindByUuid(uuid, sid)
 	// 设备先于登录上报过 sysinfo 时 uuid 可能为空, 只能按设备 id 找回,
 	// 并在登录成功(已认证)这一时机补写 uuid, 避免未认证接口篡改 uuid。
 	if peer.RowId == 0 && deviceId != "" {
-		peer = ps.FindById(deviceId)
+		peer = ps.FindById(deviceId, sid)
 		if peer.RowId > 0 && peer.Uuid == "" {
 			peer.Uuid = uuid
 		}
@@ -64,6 +76,9 @@ func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint)
 			return
 		}
 		peer.UserId = userId
+		if peer.ServerId == 0 && sid > 0 {
+			peer.ServerId = sid
+		}
 		ps.Update(peer)
 	} else {
 		// 不存在则创建
@@ -140,11 +155,15 @@ func (ps *PeerService) Create(u *model.Peer) error {
 	if len(u.Uuid) > 128 {
 		return errors.New("InvalidPeerUuid")
 	}
+	// 设备必须归属某个服务端, 未指定时归入默认服务端
+	if u.ServerId == 0 {
+		u.ServerId = AllService.ServerService.DefaultServerId()
+	}
 	// 同一设备 id/uuid 的创建串行化, 防止未认证 sysinfo 并发请求绕过查重写入重复设备
 	lockKey := "peer_create_" + u.Id
 	Lock.Lock(lockKey)
 	defer Lock.UnLock(lockKey)
-	if ps.FindById(u.Id).RowId != 0 {
+	if ps.FindById(u.Id, u.ServerId).RowId != 0 {
 		return errors.New("PeerExists")
 	}
 	// uuid 是设备身份凭据, 不允许两个 peer 共用, 否则 SysInfo/心跳/令牌清理都会命中错误设备。
@@ -153,7 +172,7 @@ func (ps *PeerService) Create(u *model.Peer) error {
 		uuidLock := "peer_uuid_" + u.Uuid
 		Lock.Lock(uuidLock)
 		defer Lock.UnLock(uuidLock)
-		if ps.FindByUuid(u.Uuid).RowId != 0 {
+		if ps.FindByUuid(u.Uuid, u.ServerId).RowId != 0 {
 			return errors.New("PeerUuidExists")
 		}
 	}
@@ -251,7 +270,7 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer) error {
 	if u.Id != old.Id {
 		return errors.New("PeerIdImmutable")
 	}
-	if ex := ps.FindById(u.Id); ex.RowId != 0 && ex.RowId != u.RowId {
+	if ex := ps.FindById(u.Id, old.ServerId); ex.RowId != 0 && ex.RowId != u.RowId {
 		return errors.New("PeerExists")
 	}
 	if u.Uuid != "" {
@@ -259,7 +278,7 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer) error {
 		uuidLock := "peer_uuid_" + u.Uuid
 		Lock.Lock(uuidLock)
 		defer Lock.UnLock(uuidLock)
-		if ex := ps.FindByUuid(u.Uuid); ex.RowId != 0 && ex.RowId != u.RowId {
+		if ex := ps.FindByUuid(u.Uuid, old.ServerId); ex.RowId != 0 && ex.RowId != u.RowId {
 			return errors.New("PeerUuidExists")
 		}
 	}

@@ -3,6 +3,7 @@ package model
 type LoginLog struct {
 	IdModel
 	UserId      uint   `json:"user_id" gorm:"default:0;not null;"`
+	ServerId    uint   `json:"server_id" gorm:"default:0;not null;index"`
 	Client      string `json:"client"` //webadmin,webclient,app,
 	DeviceId    string `json:"device_id"`
 	Uuid        string `json:"uuid"`

@@ -228,6 +228,7 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 	peers := service.AllService.PeerService.List(1, uint(pl), func(tx *gorm.DB) {
 		tx.Where("row_id in ?", f.PeerIds)
 		tx.Where("user_id = ?", u.Id)
+		tx.Where("server_id = ?", service.AllService.ServerService.UserServerId(u))
 	})
 	if peers.Total == 0 || pl != peers.Total {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))

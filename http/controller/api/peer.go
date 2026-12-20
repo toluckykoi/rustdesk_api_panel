@@ -54,25 +54,28 @@ func (p *Peer) SysInfo(c *gin.Context) {
 	f.Cpu = truncateRunes(f.Cpu, 255)
 	f.Memory = truncateRunes(f.Memory, 64)
 	f.Version = truncateRunes(f.Version, 64)
+	// 未认证接口按服务端隔离: /s/:code/api/sysinfo 归属对应服务端, 默认路径归属默认服务端
+	sid := service.AllService.ServerService.CurServer(c).Id
 	// 未认证接口: 同一 uuid 不能被登记到两个不同设备 id 上, 否则可先占用他人设备 id
 	if f.Uuid != "" {
-		if ex := service.AllService.PeerService.FindByUuid(f.Uuid); ex.RowId != 0 && ex.Id != f.Id {
+		if ex := service.AllService.PeerService.FindByUuid(f.Uuid, sid); ex.RowId != 0 && ex.Id != f.Id {
 			c.String(http.StatusOK, "ID_NOT_FOUND")
 			return
 		}
 	}
 	// 该设备 id 若有历史登录记录, 上报的 uuid 必须与最近一次登录一致,
 	// 防止攻击者抢先以随机 uuid 占用他人设备 id, 导致真实设备上报被拒。
-	llog := service.AllService.UserService.FindLatestLoginLogByDeviceId(f.Id)
+	llog := service.AllService.UserService.FindLatestLoginLogByDeviceId(f.Id, sid)
 	if llog.Id != 0 && llog.Uuid != "" && llog.Uuid != f.Uuid {
 		c.String(http.StatusOK, "ID_NOT_FOUND")
 		return
 	}
 	fpe := f.ToPeer()
-	pe := service.AllService.PeerService.FindById(f.Id)
+	pe := service.AllService.PeerService.FindById(f.Id, sid)
 	if pe.RowId == 0 {
 		pe = f.ToPeer()
-		pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(pe.Uuid, pe.Id)
+		pe.ServerId = sid
+		pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(pe.Uuid, pe.Id, sid)
 		err = service.AllService.PeerService.Create(pe)
 		if err != nil {
 			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -106,9 +109,10 @@ func (p *Peer) SysInfo(c *gin.Context) {
 			effectiveUuid = f.Uuid
 		}
 		if pe.UserId == 0 {
-			pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(effectiveUuid, pe.Id)
+			pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(effectiveUuid, pe.Id, sid)
 		}
 		fpe.RowId = pe.RowId
+		fpe.ServerId = pe.ServerId
 		fpe.UserId = pe.UserId
 		// 已有 uuid 的设备绝不允许通过未认证接口修改; 历史空 uuid 仅在
 		// 登录日志证明归属时补写(上面的校验), 否则保持为空。

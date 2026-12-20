@@ -182,3 +182,73 @@ other = "該分組下仍有使用者，請先將使用者移至其他分組。"
 description = "Default group cannot be deleted."
 one = "預設分組不能刪除。"
 other = "預設分組不能刪除。"
+
+[ServerDisabled]
+description = "ServerDisabled"
+one = "該帳號所屬的伺服器已被停用，請聯絡管理員。"
+other = "該帳號所屬的伺服器已被停用，請聯絡管理員。"
+
+[ServerRequired]
+description = "ServerRequired"
+one = "必須選擇所屬伺服器。"
+other = "必須選擇所屬伺服器。"
+
+[ServerNotFound]
+description = "ServerNotFound"
+one = "伺服器不存在。"
+other = "伺服器不存在。"
+
+[ServerCodeExists]
+description = "ServerCodeExists"
+one = "伺服器識別碼已存在。"
+other = "伺服器識別碼已存在。"
+
+[ServerNameRequired]
+description = "ServerNameRequired"
+one = "伺服器名稱不能為空。"
+other = "伺服器名稱不能為空。"
+
+[ServerNameTooLong]
+description = "ServerNameTooLong"
+one = "伺服器名稱過長。"
+other = "伺服器名稱過長。"
+
+[ServerCodeRequired]
+description = "ServerCodeRequired"
+one = "伺服器識別碼不能為空。"
+other = "伺服器識別碼不能為空。"
+
+[ServerCodeInvalid]
+description = "ServerCodeInvalid"
+one = "伺服器識別碼格式不正確，僅支援字母、數字、底線與連字號，長度 1-32 位。"
+other = "伺服器識別碼格式不正確，僅支援字母、數字、底線與連字號，長度 1-32 位。"
+
+[ServerPortInvalid]
+description = "ServerPortInvalid"
+one = "伺服器連接埠無效，範圍應為 0-65535。"
+other = "伺服器連接埠無效，範圍應為 0-65535。"
+
+[DefaultServerCodeImmutable]
+description = "DefaultServerCodeImmutable"
+one = "預設伺服器的識別碼不能修改。"
+other = "預設伺服器的識別碼不能修改。"
+
+[DefaultServerCannotDelete]
+description = "DefaultServerCannotDelete"
+one = "預設伺服器不能刪除。"
+other = "預設伺服器不能刪除。"
+
+[ServerHasUsers]
+description = "ServerHasUsers"
+one = "該伺服器下仍有使用者，無法刪除。"
+other = "該伺服器下仍有使用者，無法刪除。"
+
+[ServerHasPeers]
+description = "ServerHasPeers"
+one = "該伺服器下仍有裝置，無法刪除。"
+other = "該伺服器下仍有裝置，無法刪除。"
+
+[CrossServerNotAllowed]
+description = "CrossServerNotAllowed"
+one = "不允許跨伺服器操作。"
+other = "不允許跨伺服器操作。"

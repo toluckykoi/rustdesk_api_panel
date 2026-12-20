@@ -32,7 +32,7 @@ func (ct *AddressBook) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
 	t := service.AllService.AddressBookService.InfoByRowId(uint(iid))
-	if t.RowId > 0 {
+	if t.RowId > 0 && userInScope(c, t.UserId) {
 		response.Success(c, t)
 		return
 	}
@@ -69,6 +69,10 @@ func (ct *AddressBook) Create(c *gin.Context) {
 	}
 	if u := service.AllService.UserService.InfoById(t.UserId); u == nil || u.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if !userInScope(c, t.UserId) {
+		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
@@ -149,6 +153,10 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
+		if !userInScope(c, t.UserId) {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
 		if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 			return
@@ -186,6 +194,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 		return
 	}
 	res := service.AllService.AddressBookService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+		scopeUserWhere(c, tx, "user_id")
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
 		})
@@ -236,7 +245,7 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		return
 	}
 	ex := service.AllService.AddressBookService.InfoByRowId(f.RowId)
-	if ex.RowId == 0 {
+	if ex.RowId == 0 || !userInScope(c, ex.UserId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -250,6 +259,10 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		u := service.AllService.UserService.InfoById(t.UserId)
 		if u == nil || u.Id == 0 {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if !userInScope(c, t.UserId) {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 			return
 		}
 	}
@@ -294,7 +307,7 @@ func (ct *AddressBook) Delete(c *gin.Context) {
 		return
 	}
 	t := service.AllService.AddressBookService.InfoByRowId(f.RowId)
-	if t.RowId == 0 {
+	if t.RowId == 0 || !userInScope(c, t.UserId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -373,6 +386,11 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
+	targetUser := service.AllService.UserService.InfoById(f.UserId)
+	if !userInScope(c, f.UserId) {
+		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
 	if len(f.PeerIds) == 0 || len(f.PeerIds) > 10000 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
@@ -387,8 +405,10 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 	}
 
 	pl := int64(len(f.PeerIds))
+	peerServerId := service.AllService.ServerService.UserServerId(targetUser)
 	peers := service.AllService.PeerService.List(1, uint(pl), func(tx *gorm.DB) {
 		tx.Where("row_id in ?", f.PeerIds)
+		tx.Where("server_id = ?", peerServerId)
 	})
 	if peers.Total == 0 || pl != peers.Total {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))

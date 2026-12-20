@@ -37,8 +37,10 @@ func (ct *Peer) List(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	sid := service.AllService.ServerService.UserServerId(u)
 	res := service.AllService.PeerService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", u.Id)
+		tx.Where("server_id = ?", sid)
 		if query.TimeAgo > 0 {
 			lt := time.Now().Unix() - int64(query.TimeAgo)
 			tx.Where("last_online_time < ?", lt)

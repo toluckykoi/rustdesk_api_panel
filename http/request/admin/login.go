@@ -9,12 +9,14 @@ type Login struct {
 }
 
 type LoginLogQuery struct {
-	UserId int `form:"user_id"`
-	IsMy   int `form:"is_my"`
+	UserId   int  `form:"user_id"`
+	IsMy     int  `form:"is_my"`
+	ServerId uint `form:"server_id"`
 	PageQuery
 }
 type LoginTokenQuery struct {
-	UserId int `form:"user_id"`
+	UserId   int  `form:"user_id"`
+	ServerId uint `form:"server_id"`
 	PageQuery
 }
 

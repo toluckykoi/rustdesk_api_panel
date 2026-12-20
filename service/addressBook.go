@@ -114,6 +114,10 @@ func (s *AddressBookService) CanReadPeerInfoByUser(u *model.User, peer *model.Pe
 	if owner == nil || owner.Id == 0 || owner.GroupId != u.GroupId {
 		return false
 	}
+	// 跨服务端即使同分组也不得互相读取设备元信息
+	if AllService.ServerService.UserServerId(u) != AllService.ServerService.UserServerId(owner) {
+		return false
+	}
 	// 共享分组内成员互相可见设备, 与 /api/group/peers 的口径保持一致
 	gr := AllService.GroupService.InfoById(u.GroupId)
 	return gr != nil && gr.Id != 0 && gr.Type == model.GroupTypeShare
@@ -369,6 +373,11 @@ func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
 		return errors.New("TooManyShareRecords")
 	}
 	m.ShareToken = uuid.New().String()
+	if m.ServerId == 0 {
+		if u := AllService.UserService.InfoById(m.UserId); u != nil && u.Id != 0 {
+			m.ServerId = AllService.ServerService.UserServerId(u)
+		}
+	}
 	return DB.Create(m).Error
 }
 
@@ -432,16 +441,29 @@ func (s *AddressBookService) CollectionInfoById(id uint) *model.AddressBookColle
 }
 
 func (s *AddressBookService) CollectionReadRules(user *model.User) (res []*model.AddressBookCollectionRule) {
+	// 仅允许看到同一服务端内用户分享的集合, 防止跨服务端数据泄露
+	isSuper := AllService.ServerService.IsSuperAdmin(user)
+	vid := AllService.ServerService.UserServerId(user)
+	did := AllService.ServerService.DefaultServerId()
+	ownerInServer := "user_id in (select id from users where server_id = ? or (server_id = 0 and is_admin = ? and ? = ?))"
 	// personalRules
 	var personalRules []*model.AddressBookCollectionRule
 	tx2 := DB.Model(&model.AddressBookCollectionRule{})
-	tx2.Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypePersonal, user.Id).Find(&personalRules)
+	tx2.Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypePersonal, user.Id)
+	if !isSuper {
+		tx2.Where(ownerInServer, vid, true, did, vid)
+	}
+	tx2.Find(&personalRules)
 	res = append(res, personalRules...)
 
 	//group
 	var groupRules []*model.AddressBookCollectionRule
 	tx3 := DB.Model(&model.AddressBookCollectionRule{})
-	tx3.Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypeGroup, user.GroupId).Find(&groupRules)
+	tx3.Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypeGroup, user.GroupId)
+	if !isSuper {
+		tx3.Where(ownerInServer, vid, true, did, vid)
+	}
+	tx3.Find(&groupRules)
 	res = append(res, groupRules...)
 	return
 }
@@ -457,6 +479,12 @@ func (s *AddressBookService) UserMaxRule(user *model.User, uid, cid uint) int {
 	// 默认地址簿(collection_id=0)只属于本人, 不参与分享;
 	// 历史上可能存在 cid=0 的规则, 这里统一视为无权限。
 	if cid == 0 || uid == 0 {
+		return 0
+	}
+	// 跨服务端禁止访问他人地址簿(超级管理员除外)
+	if owner := AllService.UserService.InfoById(uid); owner == nil || owner.Id == 0 ||
+		(!AllService.ServerService.IsSuperAdmin(user) &&
+			AllService.ServerService.UserServerId(owner) != AllService.ServerService.UserServerId(user)) {
 		return 0
 	}
 	max := 0
@@ -672,8 +700,13 @@ func (s *AddressBookService) validateRuleTarget(t *model.AddressBookCollectionRu
 		if t.ToId == t.UserId {
 			return errors.New("CannotShareToSelf")
 		}
-		if u := AllService.UserService.InfoById(t.ToId); u == nil || u.Id == 0 {
+		owner := AllService.UserService.InfoById(t.UserId)
+		u := AllService.UserService.InfoById(t.ToId)
+		if u == nil || u.Id == 0 || owner == nil || owner.Id == 0 {
 			return errors.New("InvalidRule")
+		}
+		if AllService.ServerService.UserServerId(owner) != AllService.ServerService.UserServerId(u) {
+			return errors.New("CrossServerNotAllowed")
 		}
 	} else if g := AllService.GroupService.InfoById(t.ToId); g == nil || g.Id == 0 {
 		return errors.New("InvalidRule")

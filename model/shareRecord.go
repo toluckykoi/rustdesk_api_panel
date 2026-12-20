@@ -3,6 +3,7 @@ package model
 type ShareRecord struct {
 	IdModel
 	UserId       uint   `json:"user_id" gorm:"default:0;not null;index"`
+	ServerId     uint   `json:"server_id" gorm:"default:0;not null;index"`
 	PeerId       string `json:"peer_id" gorm:"default:'';not null;index"`
 	ShareToken   string `json:"share_token" gorm:"default:'';not null;index"`
 	PasswordType string `json:"password_type" gorm:"default:'';not null;"`

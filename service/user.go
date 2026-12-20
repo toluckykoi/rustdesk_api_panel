@@ -125,8 +125,16 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) (*model.UserTo
 	if u == nil || u.Id == 0 || !us.CheckUserEnable(u) || llog == nil {
 		return nil, ""
 	}
+	// 账号所属服务端被禁用时不允许登录(全局超级管理员不受限)
+	if !AllService.ServerService.UserServerEnabled(u) {
+		return nil, ""
+	}
 	// 统一以登录用户为准, 避免调用方漏填/填错 UserId 造成日志归属错误
 	llog.UserId = u.Id
+	// 记录登录所属服务端; 调用方显式指定(如从 /s/:code/ 登录)时保留指定值
+	if llog.ServerId == 0 {
+		llog.ServerId = AllService.ServerService.ForUser(u).Id
+	}
 	// 清理该用户已过期的令牌, 避免反复登录/长期运行后 user_tokens 无限增长
 	DB.Where("user_id = ? and expired_at < ?", u.Id, time.Now().Unix()).Delete(&model.UserToken{})
 	token := us.GenerateToken(u)
@@ -148,7 +156,7 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) (*model.UserTo
 	llog.UserTokenId = ut.Id
 	DB.Create(llog)
 	if llog.Uuid != "" {
-		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id)
+		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id, llog.ServerId)
 	}
 	// 注意: ut.Token 是入库的 sha256 摘要, 必须把明文 token 单独返回给客户端,
 	// 否则客户端拿摘要再请求时会被二次哈希, 导致登录后所有请求 401
@@ -163,6 +171,20 @@ func (us *UserService) CurUser(c *gin.Context) *model.User {
 		return nil
 	}
 	return u
+}
+
+// ListByGroupIdAndServer 按组与服务端取用户列表
+func (us *UserService) ListByGroupIdAndServer(groupId uint, serverId uint, page, pageSize uint) (res *model.UserList) {
+	res = us.List(page, pageSize, func(tx *gorm.DB) {
+		tx.Where("group_id = ? and server_id = ?", groupId, serverId)
+	})
+	return
+}
+
+// ListIdAndNameByGroupIdAndServer 按组与服务端取用户id和用户名
+func (us *UserService) ListIdAndNameByGroupIdAndServer(groupId uint, serverId uint) (res []*model.User) {
+	DB.Model(&model.User{}).Where("group_id = ? and server_id = ?", groupId, serverId).Select("id, username").Find(&res)
+	return
 }
 
 func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.UserList) {
@@ -223,6 +245,10 @@ func (us *UserService) Create(u *model.User) error {
 	if u.Username == "" {
 		return errors.New("UsernameRequired")
 	}
+	// 非管理员账号必须归属某个服务端, 未指定时归入默认服务端
+	if u.ServerId == 0 && !us.IsAdmin(u) {
+		u.ServerId = AllService.ServerService.DefaultServerId()
+	}
 	if us.IsUsernameExists(u.Username) {
 		return errors.New("UsernameExists")
 	}
@@ -269,7 +295,10 @@ func (us *UserService) Logout(u *model.User, token string) error {
 }
 
 // Delete 删除用户和oauth信息
-func (us *UserService) Delete(u *model.User) error {
+// actor 为发起操作的用户, 全局超级管理员可以越过"服务端最后一名管理员"保护,
+// 否则服务端里的账号永远无法清空(最后一个管理员不可删), 而"有用户的服务端不可删",
+// 会导致该服务端永远无法删除。
+func (us *UserService) Delete(u *model.User, actor *model.User) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("UserNotFound")
 	}
@@ -284,10 +313,15 @@ func (us *UserService) Delete(u *model.User) error {
 	if current.Id == 0 {
 		return errors.New("UserNotFound")
 	}
+	superActor := AllService.ServerService.IsSuperAdmin(actor)
 	// 只有启用状态的管理员才计入"最后管理员"保护; 删除一个已禁用的管理员
 	// 不会让系统失去可用管理员。以数据库中的状态为准, 不信任调用方传入的对象。
-	if us.IsAdmin(current) && current.Status == model.COMMON_STATUS_ENABLE && us.getEnabledAdminCount() <= 1 {
+	if !superActor && us.IsAdmin(current) && current.Status == model.COMMON_STATUS_ENABLE &&
+		us.getEnabledAdminCountFor(current.ServerId) <= 1 {
 		return errors.New("The last admin user cannot be deleted")
+	}
+	if AllService.ServerService.IsSuperAdmin(current) && current.Status == model.COMMON_STATUS_ENABLE && us.getEnabledSuperAdminCount() <= 1 {
+		return errors.New("The last super admin cannot be deleted")
 	}
 	tx := DB.Begin()
 	if tx.Error != nil {
@@ -371,7 +405,9 @@ func (us *UserService) Delete(u *model.User) error {
 }
 
 // Update 更新
-func (us *UserService) Update(u *model.User) error {
+// actor 为发起操作的用户, 全局超级管理员可以越过"服务端最后一名管理员"保护,
+// 以便调整服务端归属或清理服务端账号。
+func (us *UserService) Update(u *model.User, actor *model.User) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("UserNotFound")
 	}
@@ -381,14 +417,19 @@ func (us *UserService) Update(u *model.User) error {
 	if currentUser.Id == 0 {
 		return errors.New("UserNotFound")
 	}
+	superActor := AllService.ServerService.IsSuperAdmin(actor)
 	// 如果当前用户是管理员并且 IsAdmin 不为空，进行检查
 	if us.IsAdmin(currentUser) && currentUser.Status == model.COMMON_STATUS_ENABLE {
-		adminCount := us.getEnabledAdminCount()
+		// 按用户所属服务端统计: 全局超管(server_id=0)统计全局管理员, 服务端管理员统计本服务端
+		adminCount := us.getEnabledAdminCountFor(currentUser.ServerId)
 		// 如果这是唯一启用的管理员，确保不能禁用或取消管理员权限
 		// 注意: IsAdmin 为 nil 表示本次不修改该字段, 不能当作"降级"
 		demoting := u.IsAdmin != nil && !*u.IsAdmin
-		if adminCount <= 1 && (demoting || u.Status == model.COMMON_STATUS_DISABLED) {
+		if !superActor && adminCount <= 1 && (demoting || u.Status == model.COMMON_STATUS_DISABLED) {
 			return errors.New("The last admin user cannot be disabled or demoted")
+		}
+		if AllService.ServerService.IsSuperAdmin(currentUser) && us.getEnabledSuperAdminCount() <= 1 && (demoting || u.Status == model.COMMON_STATUS_DISABLED) {
+			return errors.New("The last super admin cannot be disabled or demoted")
 		}
 	}
 	// 管理后台提交的是完整表单, 空字符串也应写入(允许清空昵称/邮箱/头像/备注)。
@@ -417,6 +458,32 @@ func (us *UserService) Update(u *model.User) error {
 	// nil 表示本次不修改管理员标记
 	if u.IsAdmin != nil {
 		updates["is_admin"] = *u.IsAdmin
+	}
+	// 服务端归属变更与资料更新在同一条 UPDATE 中完成, 避免分两步写入时出现
+	// "资料已改、归属未改" 的不一致状态
+	if u.ServerId != currentUser.ServerId {
+		if u.ServerId == 0 {
+			// 只有管理员才能成为全局账号
+			adminAfter := us.IsAdmin(currentUser)
+			if u.IsAdmin != nil {
+				adminAfter = *u.IsAdmin
+			}
+			if !adminAfter {
+				return errors.New("ServerRequired")
+			}
+		} else if AllService.ServerService.Info(u.ServerId).Id == 0 {
+			return errors.New("ServerNotFound")
+		}
+		if AllService.ServerService.IsSuperAdmin(currentUser) && currentUser.Status == model.COMMON_STATUS_ENABLE &&
+			u.ServerId != 0 && us.getEnabledSuperAdminCount() <= 1 {
+			return errors.New("The last super admin cannot be moved")
+		}
+		// 移走某服务端最后一名启用的管理员会让该服务端失去管理入口
+		if !superActor && us.IsAdmin(currentUser) && currentUser.Status == model.COMMON_STATUS_ENABLE &&
+			us.getEnabledAdminCountFor(currentUser.ServerId) <= 1 {
+			return errors.New("The last admin user cannot be moved")
+		}
+		updates["server_id"] = u.ServerId
 	}
 	if len(updates) > 0 {
 		if err := DB.Model(&model.User{}).Where("id = ?", u.Id).Updates(updates).Error; err != nil {
@@ -515,8 +582,14 @@ func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 	return u
 }
 
-// RegisterByOauth 注册
+// RegisterByOauth 注册(归属默认服务端)
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
+	return us.RegisterByOauthToServer(oauthUser, op, 0)
+}
+
+// RegisterByOauthToServer 注册, serverId > 0 且存在时新用户归属该服务端,
+// 否则归属默认服务端(如通过 /s/<code>/ 显式服务端发起的 OAuth 首次登录)
+func (us *UserService) RegisterByOauthToServer(oauthUser *model.OauthUser, op string, serverId uint) (error, *model.User) {
 	if oauthUser == nil || oauthUser.OpenId == "" {
 		return errors.New("GetOauthUserInfoError"), nil
 	}
@@ -571,9 +644,14 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	}
 	usernameUnique := us.GenerateUsernameByOauth(username)
 	isAdmin := false
+	targetServerId := AllService.ServerService.DefaultServerId()
+	if serverId > 0 && AllService.ServerService.Info(serverId).Id != 0 {
+		targetServerId = serverId
+	}
 	user := &model.User{
 		Username: usernameUnique,
 		GroupId:  1,
+		ServerId: targetServerId,
 		Status:   model.COMMON_STATUS_ENABLE,
 		IsAdmin:  &isAdmin,
 	}
@@ -624,8 +702,8 @@ func (us *UserService) UserThirdInfo(userId uint, op string) *model.UserThird {
 }
 
 // FindLatestUserIdFromLoginLogByUuid 根据uuid和设备id查找最后登录的用户id
-func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId string) uint {
-	llog := us.FindLatestLoginLogByDeviceIdAndUuid(deviceId, uuid)
+func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId string, serverId ...uint) uint {
+	llog := us.FindLatestLoginLogByDeviceIdAndUuid(deviceId, uuid, serverId...)
 	if llog.UserId == 0 {
 		return 0
 	}
@@ -638,29 +716,35 @@ func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId 
 }
 
 // FindLatestLoginLogByDeviceIdAndUuid 按设备 id 与 uuid 查最近一次登录记录
-func (us *UserService) FindLatestLoginLogByDeviceIdAndUuid(deviceId, uuid string) *model.LoginLog {
+func (us *UserService) FindLatestLoginLogByDeviceIdAndUuid(deviceId, uuid string, serverId ...uint) *model.LoginLog {
 	llog := &model.LoginLog{}
 	// 空 uuid 是 web/管理端登录, 不能作为设备身份凭据(否则可先登录时填他人设备 id,
 	// 再用未认证 sysinfo 把该设备归属到自己账号)
 	if uuid == "" || deviceId == "" {
 		return llog
 	}
+	tx := DB.Where("uuid = ? and device_id = ? and is_deleted = ?", uuid, deviceId, model.IsDeletedNo)
+	if len(serverId) > 0 && serverId[0] > 0 {
+		tx = tx.Where("server_id = ?", serverId[0])
+	}
 	// 用户已在“我的登录记录”中删除的记录不再作为设备绑定/归属凭据
-	DB.Where("uuid = ? and device_id = ? and is_deleted = ?", uuid, deviceId, model.IsDeletedNo).
-		Order("id desc").First(llog)
+	tx.Order("id desc").First(llog)
 	return llog
 }
 
 // FindLatestLoginLogByDeviceId 按设备 id 查最近一次登录记录(不限定 uuid),
 // 用于校验未认证 sysinfo 上报的 uuid 是否属于该设备的历史登录绑定。
-func (us *UserService) FindLatestLoginLogByDeviceId(deviceId string) *model.LoginLog {
+func (us *UserService) FindLatestLoginLogByDeviceId(deviceId string, serverId ...uint) *model.LoginLog {
 	llog := &model.LoginLog{}
 	if deviceId == "" {
 		return llog
 	}
+	tx := DB.Where("device_id = ? and uuid <> '' and is_deleted = ?", deviceId, model.IsDeletedNo)
+	if len(serverId) > 0 && serverId[0] > 0 {
+		tx = tx.Where("server_id = ?", serverId[0])
+	}
 	// 只取带 uuid 且未被用户删除的登录记录: 空 uuid 的登录(如 web 管理端)不能作为设备身份凭据
-	DB.Where("device_id = ? and uuid <> '' and is_deleted = ?", deviceId, model.IsDeletedNo).
-		Order("id desc").First(llog)
+	tx.Order("id desc").First(llog)
 	return llog
 }
 
@@ -695,6 +779,7 @@ func (us *UserService) Register(username string, email string, password string, 
 		Email:    email,
 		Password: password,
 		GroupId:  1,
+		ServerId: AllService.ServerService.DefaultServerId(),
 		Status:   status,
 		IsAdmin:  &isAdmin, // 自注册用户显式为普通用户, 避免依赖数据库默认值回填
 	}
@@ -743,10 +828,22 @@ func (us *UserService) getUserCount() int64 {
 	return count
 }
 
-// getEnabledAdminCount 统计启用状态的管理员数量
-func (us *UserService) getEnabledAdminCount() int64 {
+// getEnabledAdminCountFor 统计启用状态的管理员数量, serverId > 0 时只统计该服务端。
+// 多服务端下必须按服务端分组统计, 否则某个服务端的管理员可能被降到 0 个。
+func (us *UserService) getEnabledAdminCountFor(serverId uint) int64 {
 	var count int64
-	DB.Model(&model.User{}).Where("is_admin = ? and status = ?", true, model.COMMON_STATUS_ENABLE).Count(&count)
+	tx := DB.Model(&model.User{}).Where("is_admin = ? and status = ?", true, model.COMMON_STATUS_ENABLE)
+	if serverId > 0 {
+		tx = tx.Where("server_id = ?", serverId)
+	}
+	tx.Count(&count)
+	return count
+}
+
+// getEnabledSuperAdminCount 统计启用状态的全局超级管理员数量
+func (us *UserService) getEnabledSuperAdminCount() int64 {
+	var count int64
+	DB.Model(&model.User{}).Where("is_admin = ? and server_id = 0 and status = ?", true, model.COMMON_STATUS_ENABLE).Count(&count)
 	return count
 }
 

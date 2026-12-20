@@ -33,11 +33,11 @@ func truncateField(s string, max int) string {
 // 审计上报接口为协议性未认证接口(rustdesk 客户端部分场景不带凭据),
 // 这里以 peer 存在性校验阻断完全伪造的 peer_id 灌库/污染审计数据;
 // 已存在的 peer_id 伪造记录仍依赖 IP 限流与后续审计人工核查。
-func auditPeerExists(peerId string) bool {
+func auditPeerExists(peerId string, serverId uint) bool {
 	if peerId == "" {
 		return false
 	}
-	return service.AllService.PeerService.FindById(peerId).RowId != 0
+	return service.AllService.PeerService.FindById(peerId, serverId).RowId != 0
 }
 
 // truncateNote 按 rune 截断超长的备注文本
@@ -78,15 +78,17 @@ func (a *Audit) AuditConn(c *gin.Context) {
 		af.Peer[i] = truncateField(af.Peer[i], maxAuditPeerIdLen)
 	}
 	ac := af.ToAuditConn()
+	sid := service.AllService.ServerService.CurServer(c).Id
+	ac.ServerId = sid
 	// 防 M4: 未认证接口拒收不存在的 peer_id, 阻断伪造审计数据灌库
-	if !auditPeerExists(af.Id) {
+	if !auditPeerExists(af.Id, sid) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "peer not found"})
 		return
 	}
 	if af.Action == model.AuditActionNew {
 		service.AllService.AuditService.CreateAuditConn(ac)
 	} else if af.Action == model.AuditActionClose {
-		ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId)
+		ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId, sid)
 		if ex.Id != 0 {
 			ex.CloseTime = time.Now().Unix()
 			service.AllService.AuditService.UpdateAuditConn(ex)
@@ -95,9 +97,9 @@ func (a *Audit) AuditConn(c *gin.Context) {
 		// 1.5.x 控制端在会话中修改备注时只发送 {id, session_id, note},
 		// 不携带 peer/conn_id 字段
 		if af.Note != "" && !af.HasPeer() {
-			service.AllService.AuditService.UpdateNoteByPeerIdAndSessionId(af.Id, ac.SessionId, af.Note)
+			service.AllService.AuditService.UpdateNoteByPeerIdAndSessionId(af.Id, ac.SessionId, af.Note, sid)
 		} else if af.HasPeer() {
-			ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId)
+			ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId, sid)
 			if ex.Id != 0 {
 				up := &model.AuditConn{
 					IdModel:   model.IdModel{Id: ex.Id},
@@ -130,16 +132,21 @@ func (a *Audit) AuditConnActive(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Not Found"})
 		return
 	}
-	ex := service.AllService.AuditService.FindActiveByPeerIdAndSessionId(id, sessionId)
+	u := service.AllService.UserService.CurUser(c)
+	sid := service.AllService.ServerService.CurServer(c).Id
+	ex := service.AllService.AuditService.FindActiveByPeerIdAndSessionId(id, sessionId, sid)
 	if ex.Id == 0 || ex.Guid == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Not Found"})
 		return
 	}
+	if !service.AllService.ServerService.IsSuperAdmin(u) && ex.ServerId != sid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Not Found"})
+		return
+	}
 	// 只允许会话两端设备所属用户查询, 防止越权拿到他人会话 guid
-	u := service.AllService.UserService.CurUser(c)
 	if !service.AllService.UserService.IsAdmin(u) {
 		own := func(peerId string) bool {
-			p := service.AllService.PeerService.FindById(peerId)
+			p := service.AllService.PeerService.FindById(peerId, sid)
 			return p.RowId != 0 && p.UserId == u.Id
 		}
 		if !own(ex.PeerId) && !own(ex.FromPeer) {
@@ -179,9 +186,14 @@ func (a *Audit) AuditNote(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	sid := service.AllService.ServerService.CurServer(c).Id
+	if !service.AllService.ServerService.IsSuperAdmin(u) && ex.ServerId != sid {
+		response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
 	if !service.AllService.UserService.IsAdmin(u) {
 		own := func(peerId string) bool {
-			p := service.AllService.PeerService.FindById(peerId)
+			p := service.AllService.PeerService.FindById(peerId, sid)
 			return p.RowId != 0 && p.UserId == u.Id
 		}
 		// 会话备注可能由控制端填写, 允许会话任一端设备所属用户修改
@@ -219,11 +231,14 @@ func (a *Audit) AuditAlarm(c *gin.Context) {
 	af.Nonce = truncateField(af.Nonce, maxAuditPeerIdLen)
 	af.ConnAuditRef = truncateField(af.ConnAuditRef, maxAuditPeerIdLen)
 	// 防 M4: 未认证接口拒收不存在的 peer_id
-	if !auditPeerExists(af.Id) {
+	sid := service.AllService.ServerService.CurServer(c).Id
+	if !auditPeerExists(af.Id, sid) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "peer not found"})
 		return
 	}
-	service.AllService.AuditService.CreateAuditAlarm(af.ToAuditAlarm())
+	alarm := af.ToAuditAlarm()
+	alarm.ServerId = sid
+	service.AllService.AuditService.CreateAuditAlarm(alarm)
 	response.Success(c, "")
 }
 
@@ -252,7 +267,8 @@ func (a *Audit) AuditFile(c *gin.Context) {
 	aff.Uuid = truncateField(aff.Uuid, maxAuditPeerIdLen)
 	aff.Nonce = truncateField(aff.Nonce, maxAuditPeerIdLen)
 	// 防 M4: 未认证接口拒收不存在的 peer_id
-	if !auditPeerExists(aff.Id) {
+	sid := service.AllService.ServerService.CurServer(c).Id
+	if !auditPeerExists(aff.Id, sid) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "peer not found"})
 		return
 	}
@@ -260,6 +276,7 @@ func (a *Audit) AuditFile(c *gin.Context) {
 	aff.Info = truncateNote(aff.Info)
 	aff.Path = truncateNote(aff.Path)
 	af := aff.ToAuditFile()
+	af.ServerId = sid
 	service.AllService.AuditService.CreateAuditFile(af)
 	response.Success(c, "")
 }

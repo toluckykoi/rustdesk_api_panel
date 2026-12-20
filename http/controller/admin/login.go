@@ -106,6 +106,12 @@ func (ct *Login) Login(c *gin.Context) {
 		return
 	}
 
+	if !service.AllService.ServerService.UserServerEnabled(u) {
+		loginLimiter.RecordFailedLogin(clientIp, f.Username)
+		response.Fail(c, 101, response.TranslateMsg(c, "ServerDisabled"))
+		return
+	}
+
 	ut, token := service.AllService.UserService.Login(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   model.LoginLogClientWebAdmin,
@@ -273,5 +279,8 @@ func responseLoginSuccess(c *gin.Context, u *model.User, token string) {
 	lp.FromUser(u)
 	lp.Token = token
 	lp.RouteNames = service.AllService.UserService.RouteNames(u)
+	lp.IsAdmin = service.AllService.UserService.IsAdmin(u)
+	lp.ServerId = u.ServerId
+	lp.IsSuperAdmin = service.AllService.ServerService.IsSuperAdmin(u)
 	response.Success(c, lp)
 }

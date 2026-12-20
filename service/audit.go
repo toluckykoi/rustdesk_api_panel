@@ -60,16 +60,24 @@ func (as *AuditService) UpdateAuditConn(u *model.AuditConn) error {
 }
 
 // InfoByPeerIdAndConnId
-func (as *AuditService) InfoByPeerIdAndConnId(peerId string, connId int64) (res *model.AuditConn) {
+func (as *AuditService) InfoByPeerIdAndConnId(peerId string, connId int64, serverId ...uint) (res *model.AuditConn) {
 	res = &model.AuditConn{}
-	DB.Where("peer_id = ? and conn_id = ?", peerId, connId).Order("id desc").First(res)
+	tx := DB.Where("peer_id = ? and conn_id = ?", peerId, connId)
+	if len(serverId) > 0 && serverId[0] > 0 {
+		tx = tx.Where("server_id = ?", serverId[0])
+	}
+	tx.Order("id desc").First(res)
 	return
 }
 
 // FindActiveByPeerIdAndSessionId 查找未关闭的连接审计记录(1.5.x conn/active 使用)
-func (as *AuditService) FindActiveByPeerIdAndSessionId(peerId, sessionId string) (res *model.AuditConn) {
+func (as *AuditService) FindActiveByPeerIdAndSessionId(peerId, sessionId string, serverId ...uint) (res *model.AuditConn) {
 	res = &model.AuditConn{}
-	DB.Where("peer_id = ? and session_id = ? and close_time = 0", peerId, sessionId).Order("id desc").First(res)
+	tx := DB.Where("peer_id = ? and session_id = ? and close_time = 0", peerId, sessionId)
+	if len(serverId) > 0 && serverId[0] > 0 {
+		tx = tx.Where("server_id = ?", serverId[0])
+	}
+	tx.Order("id desc").First(res)
 	return
 }
 
@@ -92,12 +100,16 @@ func (as *AuditService) UpdateNoteByGuid(guid, note string) error {
 }
 
 // UpdateNoteByPeerIdAndSessionId 按 peer+session 更新最新一条记录的备注
-func (as *AuditService) UpdateNoteByPeerIdAndSessionId(peerId, sessionId, note string) error {
-	ex := as.FindActiveByPeerIdAndSessionId(peerId, sessionId)
+func (as *AuditService) UpdateNoteByPeerIdAndSessionId(peerId, sessionId, note string, serverId ...uint) error {
+	ex := as.FindActiveByPeerIdAndSessionId(peerId, sessionId, serverId...)
 	if ex.Id == 0 {
 		// 会话可能已关闭, 退化为按 peer+session 取最新一条
 		ex = &model.AuditConn{}
-		DB.Where("peer_id = ? and session_id = ?", peerId, sessionId).Order("id desc").First(ex)
+		tx := DB.Where("peer_id = ? and session_id = ?", peerId, sessionId)
+		if len(serverId) > 0 && serverId[0] > 0 {
+			tx = tx.Where("server_id = ?", serverId[0])
+		}
+		tx.Order("id desc").First(ex)
 	}
 	if ex.Id == 0 {
 		return nil

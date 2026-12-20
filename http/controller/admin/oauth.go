@@ -323,6 +323,9 @@ func (o *Oauth) Detail(c *gin.Context) {
 // @Router /admin/oauth/create [post]
 // @Security token
 func (o *Oauth) Create(c *gin.Context) {
+	if !requireSuperAdmin(c) {
+		return
+	}
 	f := &admin.OauthForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -392,6 +395,9 @@ func (o *Oauth) List(c *gin.Context) {
 // @Router /admin/oauth/update [post]
 // @Security token
 func (o *Oauth) Update(c *gin.Context) {
+	if !requireSuperAdmin(c) {
+		return
+	}
 	f := &admin.OauthForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -445,6 +451,9 @@ func (o *Oauth) Update(c *gin.Context) {
 // @Router /admin/oauth/delete [post]
 // @Security token
 func (o *Oauth) Delete(c *gin.Context) {
+	if !requireSuperAdmin(c) {
+		return
+	}
 	f := &admin.OauthForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())

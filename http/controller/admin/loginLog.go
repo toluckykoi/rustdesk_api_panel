@@ -14,6 +14,11 @@ import (
 type LoginLog struct {
 }
 
+func loginLogInScope(c *gin.Context, serverId uint) bool {
+	sid, all := service.AllService.ServerService.Scope(c)
+	return all || serverId == sid
+}
+
 // Detail 登录日志
 // @Tags 登录日志
 // @Summary 登录日志详情
@@ -29,7 +34,7 @@ func (ct *LoginLog) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
 	u := service.AllService.LoginLogService.InfoById(uint(iid))
-	if u.Id > 0 {
+	if u.Id > 0 && loginLogInScope(c, u.ServerId) {
 		response.Success(c, u)
 		return
 	}
@@ -56,7 +61,13 @@ func (ct *LoginLog) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	sid, all := service.AllService.ServerService.Scope(c)
 	res := service.AllService.LoginLogService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+		if !all {
+			tx.Where("server_id = ?", sid)
+		} else if query.ServerId > 0 {
+			tx.Where("server_id = ?", query.ServerId)
+		}
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
@@ -89,7 +100,7 @@ func (ct *LoginLog) Delete(c *gin.Context) {
 		return
 	}
 	l := service.AllService.LoginLogService.InfoById(f.Id)
-	if l.Id == 0 {
+	if l.Id == 0 || !loginLogInScope(c, l.ServerId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -123,7 +134,24 @@ func (ct *LoginLog) BatchDelete(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.LoginLogService.BatchDelete(f.Ids)
+	sid, all := service.AllService.ServerService.Scope(c)
+	ids := f.Ids
+	if !all {
+		list := service.AllService.LoginLogService.List(1, 10000, func(tx *gorm.DB) {
+			tx.Select("id")
+			tx.Where("id in ?", f.Ids)
+			tx.Where("server_id = ?", sid)
+		})
+		ids = make([]uint, 0, len(list.LoginLogs))
+		for _, v := range list.LoginLogs {
+			ids = append(ids, v.Id)
+		}
+		if len(ids) == 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	}
+	err := service.AllService.LoginLogService.BatchDelete(ids)
 	if err == nil {
 		response.Success(c, nil)
 		return

@@ -45,12 +45,15 @@ type OauthCacheItem struct {
 	DeviceName string `json:"device_name"`
 	DeviceOs   string `json:"device_os"`
 	DeviceType string `json:"device_type"`
-	OpenId     string `json:"open_id"`
-	Username   string `json:"username"`
-	Name       string `json:"name"`
-	Email      string `json:"email"`
-	Verifier   string `json:"verifier"` // used for oauth pkce
-	Nonce      string `json:"nonce"`
+	// ServerId 发起授权时显式指定的服务端(/s/<code>/ 前缀), 0 表示未指定。
+	// 自动注册的账号归属该服务端, 轮询兑换时也用它校验, 防止 state 跨服务端兑换。
+	ServerId uint   `json:"server_id"`
+	OpenId   string `json:"open_id"`
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Verifier string `json:"verifier"` // used for oauth pkce
+	Nonce    string `json:"nonce"`
 	// BindToken 登录→绑定流程的一次性浏览器绑定令牌:
 	// 回调完成后随机生成并写入 HttpOnly cookie 与缓存, bindConfirm 必须携带一致值,
 	// 保证"完成第三方回调的浏览器"与"确认绑定的浏览器"是同一个, 防止钓鱼绑定

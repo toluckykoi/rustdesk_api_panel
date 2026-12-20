@@ -39,7 +39,7 @@ func ApiInit() {
 	g.NoRoute(func(c *gin.Context) {
 		c.String(http.StatusNotFound, "404 not found")
 	})
-	g.Use(middleware.SecurityHeaders(), middleware.BodyLimit(20<<20), middleware.Logger(), middleware.Limiter(), gin.Recovery())
+	g.Use(middleware.SecurityHeaders(), middleware.Gzip(), middleware.BodyLimit(20<<20), middleware.Logger(), middleware.Limiter(), gin.Recovery())
 	router.WebInit(g)
 	router.Init(g)
 	router.ApiInit(g)

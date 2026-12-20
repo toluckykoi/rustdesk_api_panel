@@ -7,6 +7,7 @@ const (
 
 type AuditConn struct {
 	IdModel
+	ServerId     uint   `json:"server_id" gorm:"default:0;not null;index"`
 	Action       string `json:"action" gorm:"default:'';not null;"`
 	Guid         string `json:"guid" gorm:"default:'';not null;index;"`
 	ConnId       int64  `json:"conn_id" gorm:"default:0;not null;index"`
@@ -31,6 +32,7 @@ type AuditConnList struct {
 
 type AuditFile struct {
 	IdModel
+	ServerId uint   `json:"server_id" gorm:"default:0;not null;index"`
 	FromPeer string `json:"from_peer" gorm:"default:'';not null;index"`
 	Info     string `json:"info" gorm:"default:'';not null;"`
 	IsFile   bool   `json:"is_file" gorm:"default:0;not null;"`
@@ -53,6 +55,7 @@ type AuditFileList struct {
 // AuditAlarm rustdesk 1.5.x 新增的告警审计(connection.rs post_alarm_audit)
 type AuditAlarm struct {
 	IdModel
+	ServerId     uint   `json:"server_id" gorm:"default:0;not null;index"`
 	PeerId       string `json:"peer_id" gorm:"default:'';not null;index"`
 	Uuid         string `json:"uuid" gorm:"default:'';not null;"`
 	Typ          int    `json:"typ" gorm:"default:0;not null;"`

@@ -22,6 +22,7 @@ type Service struct {
 	*AuditService
 	*ShareRecordService
 	*ServerCmdService
+	*ServerService
 	*LdapService
 	*AppService
 }

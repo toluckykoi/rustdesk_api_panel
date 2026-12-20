@@ -2,6 +2,7 @@ package model
 
 type Peer struct {
 	RowId          uint   `json:"row_id" gorm:"primaryKey;"`
+	ServerId       uint   `json:"server_id" gorm:"default:0;not null;index"`
 	Id             string `json:"id"  gorm:"default:'';not null;index"`
 	Cpu            string `json:"cpu"  gorm:"default:'';not null;"`
 	Hostname       string `json:"hostname"  gorm:"default:'';not null;"`

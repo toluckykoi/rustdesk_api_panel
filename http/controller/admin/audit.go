@@ -14,6 +14,11 @@ import (
 type Audit struct {
 }
 
+func auditInScope(c *gin.Context, serverId uint) bool {
+	sid, all := service.AllService.ServerService.Scope(c)
+	return all || serverId == sid
+}
+
 // ConnList 列表
 // @Tags 链接日志
 // @Summary 链接日志列表
@@ -34,7 +39,13 @@ func (a *Audit) ConnList(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	sid, all := service.AllService.ServerService.Scope(c)
 	res := service.AllService.AuditService.AuditConnList(query.Page, query.PageSize, func(tx *gorm.DB) {
+		if !all {
+			tx.Where("server_id = ?", sid)
+		} else if query.ServerId > 0 {
+			tx.Where("server_id = ?", query.ServerId)
+		}
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+utils.EscapeLike(query.PeerId)+"%")
 		}
@@ -70,7 +81,7 @@ func (a *Audit) ConnDelete(c *gin.Context) {
 		return
 	}
 	l := service.AllService.AuditService.ConnInfoById(f.Id)
-	if l.Id > 0 {
+	if auditInScope(c, l.ServerId) {
 		err := service.AllService.AuditService.DeleteAuditConn(l)
 		if err == nil {
 			response.Success(c, nil)
@@ -104,7 +115,24 @@ func (a *Audit) BatchConnDelete(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.AuditService.BatchDeleteAuditConn(f.Ids)
+	sid, all := service.AllService.ServerService.Scope(c)
+	ids := f.Ids
+	if !all {
+		list := service.AllService.AuditService.AuditConnList(1, 10000, func(tx *gorm.DB) {
+			tx.Select("id")
+			tx.Where("id in ?", f.Ids)
+			tx.Where("server_id = ?", sid)
+		})
+		ids = make([]uint, 0, len(list.AuditConns))
+		for _, v := range list.AuditConns {
+			ids = append(ids, v.Id)
+		}
+		if len(ids) == 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	}
+	err := service.AllService.AuditService.BatchDeleteAuditConn(ids)
 	if err == nil {
 		response.Success(c, nil)
 		return
@@ -133,7 +161,13 @@ func (a *Audit) FileList(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	sid, all := service.AllService.ServerService.Scope(c)
 	res := service.AllService.AuditService.AuditFileList(query.Page, query.PageSize, func(tx *gorm.DB) {
+		if !all {
+			tx.Where("server_id = ?", sid)
+		} else if query.ServerId > 0 {
+			tx.Where("server_id = ?", query.ServerId)
+		}
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+utils.EscapeLike(query.PeerId)+"%")
 		}
@@ -169,7 +203,7 @@ func (a *Audit) FileDelete(c *gin.Context) {
 		return
 	}
 	l := service.AllService.AuditService.FileInfoById(f.Id)
-	if l.Id > 0 {
+	if auditInScope(c, l.ServerId) {
 		err := service.AllService.AuditService.DeleteAuditFile(l)
 		if err == nil {
 			response.Success(c, nil)
@@ -203,7 +237,24 @@ func (a *Audit) BatchFileDelete(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.AuditService.BatchDeleteAuditFile(f.Ids)
+	sid, all := service.AllService.ServerService.Scope(c)
+	ids := f.Ids
+	if !all {
+		list := service.AllService.AuditService.AuditFileList(1, 10000, func(tx *gorm.DB) {
+			tx.Select("id")
+			tx.Where("id in ?", f.Ids)
+			tx.Where("server_id = ?", sid)
+		})
+		ids = make([]uint, 0, len(list.AuditFiles))
+		for _, v := range list.AuditFiles {
+			ids = append(ids, v.Id)
+		}
+		if len(ids) == 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	}
+	err := service.AllService.AuditService.BatchDeleteAuditFile(ids)
 	if err == nil {
 		response.Success(c, nil)
 		return

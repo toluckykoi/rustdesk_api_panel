@@ -32,7 +32,13 @@ func (ct *UserToken) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	sid, all := service.AllService.ServerService.Scope(c)
 	res := service.AllService.UserService.TokenList(query.Page, query.PageSize, func(tx *gorm.DB) {
+		if !all {
+			tx.Where("user_id in (select id from users where server_id = ?)", sid)
+		} else if query.ServerId > 0 {
+			tx.Where("user_id in (select id from users where server_id = ?)", query.ServerId)
+		}
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
@@ -77,21 +83,21 @@ func (ct *UserToken) Delete(c *gin.Context) {
 		return
 	}
 	l := service.AllService.UserService.TokenInfoById(f.Id)
+	if l.Id == 0 || !service.AllService.ServerService.UserInScope(c, l.UserId) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	if !service.AllService.UserService.IsAdmin(u) && l.UserId != u.Id {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	if l.Id > 0 {
-		err := service.AllService.UserService.DeleteToken(l)
-		if err == nil {
-			response.Success(c, nil)
-			return
-		}
-		response.Fail(c, 101, err.Error())
+	err := service.AllService.UserService.DeleteToken(l)
+	if err == nil {
+		response.Success(c, nil)
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	response.Fail(c, 101, err.Error())
 }
 
 // BatchDelete 批量删除
@@ -115,6 +121,22 @@ func (ct *UserToken) BatchDelete(c *gin.Context) {
 	if len(ids) == 0 || len(ids) > 10000 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
+	}
+	sid, all := service.AllService.ServerService.Scope(c)
+	if !all {
+		list := service.AllService.UserService.TokenList(1, 10000, func(tx *gorm.DB) {
+			tx.Select("id")
+			tx.Where("id in ?", ids)
+			tx.Where("user_id in (select id from users where server_id = ?)", sid)
+		})
+		ids = make([]uint, 0, len(list.UserTokens))
+		for _, v := range list.UserTokens {
+			ids = append(ids, v.Id)
+		}
+		if len(ids) == 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
 	}
 	err := service.AllService.UserService.BatchDeleteUserToken(ids)
 	if err == nil {

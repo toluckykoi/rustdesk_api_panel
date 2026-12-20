@@ -29,7 +29,7 @@ func (abc *AddressBookCollection) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
 	t := service.AllService.AddressBookService.CollectionInfoById(uint(iid))
-	if t.Id > 0 {
+	if t.Id > 0 && userInScope(c, t.UserId) {
 		response.Success(c, t)
 		return
 	}
@@ -67,6 +67,10 @@ func (abc *AddressBookCollection) Create(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
+	if !userInScope(c, f.UserId) {
+		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
 	t := f
 	err := service.AllService.AddressBookService.CreateCollection(t)
 	if err != nil {
@@ -97,6 +101,7 @@ func (abc *AddressBookCollection) List(c *gin.Context) {
 		return
 	}
 	res := service.AllService.AddressBookService.ListCollection(query.Page, query.PageSize, func(tx *gorm.DB) {
+		scopeUserWhere(c, tx, "user_id")
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
@@ -131,7 +136,7 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 		return
 	}
 	ex := service.AllService.AddressBookService.CollectionInfoById(f.Id)
-	if ex.Id == 0 {
+	if ex.Id == 0 || !userInScope(c, ex.UserId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -173,7 +178,7 @@ func (abc *AddressBookCollection) Delete(c *gin.Context) {
 		return
 	}
 	ex := service.AllService.AddressBookService.CollectionInfoById(f.Id)
-	if ex.Id == 0 {
+	if ex.Id == 0 || !userInScope(c, ex.UserId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}

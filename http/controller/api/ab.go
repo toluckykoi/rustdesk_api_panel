@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
-	"github.com/lejianwen/rustdesk-api/v2/global"
 	requstform "github.com/lejianwen/rustdesk-api/v2/http/request/api"
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/http/response/api"
@@ -420,7 +419,7 @@ func (a *Ab) Personal(c *gin.Context) {
 	       note = json['note'] ?? '',
 	       rule = json['rule'] ?? 0;
 	*/
-	if global.Config.Rustdesk.Personal == 1 {
+	if service.AllService.ServerService.CurServer(c).Personal == 1 {
 		guid := a.ComposeGuid(user.GroupId, user.Id, 0)
 		//如果返回了guid，后面的请求会有变化
 		c.JSON(http.StatusOK, gin.H{
@@ -509,7 +508,8 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 
 	for _, collection := range collections {
 		_u, ok := allUserIds[collection.UserId]
-		if !ok {
+		if !ok || _u == nil {
+			// 分享者用户已不存在时跳过, 避免空指针
 			continue
 		}
 		res = append(res, &api.SharedProfilesPayload{
@@ -588,6 +588,12 @@ func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err err
 		return
 	}
 	if u.GroupId != gid {
+		err = errors.New("ParamsError")
+		return
+	}
+	// 跨服务端禁止通过 guid 访问他人地址簿
+	if !service.AllService.ServerService.IsSuperAdmin(cu) &&
+		service.AllService.ServerService.UserServerId(cu) != service.AllService.ServerService.UserServerId(u) {
 		err = errors.New("ParamsError")
 		return
 	}

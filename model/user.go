@@ -5,10 +5,12 @@ type User struct {
 	Username string `json:"username" gorm:"default:'';not null;uniqueIndex"`
 	Email    string `json:"email" gorm:"default:'';not null;index"`
 	// Email	string     	`json:"email" `
-	Password string     `json:"-" gorm:"default:'';not null;"`
-	Nickname string     `json:"nickname" gorm:"default:'';not null;"`
-	Avatar   string     `json:"avatar" gorm:"default:'';not null;"`
-	GroupId  uint       `json:"group_id" gorm:"default:0;not null;index"`
+	Password string `json:"-" gorm:"default:'';not null;"`
+	Nickname string `json:"nickname" gorm:"default:'';not null;"`
+	Avatar   string `json:"avatar" gorm:"default:'';not null;"`
+	GroupId  uint   `json:"group_id" gorm:"default:0;not null;index"`
+	// ServerId 用户所属 RustDesk 服务端ID; 0 表示全局(仅全局超级管理员)
+	ServerId uint       `json:"server_id" gorm:"default:0;not null;index"`
 	IsAdmin  *bool      `json:"is_admin" gorm:"default:0;not null;"`
 	Status   StatusCode `json:"status" gorm:"default:1;not null;"`
 	Remark   string     `json:"remark" gorm:"default:'';not null;"`

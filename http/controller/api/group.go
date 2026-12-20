@@ -37,13 +37,14 @@ func (g *Group) Users(c *gin.Context) {
 	q.Page, q.PageSize = apiReq.ResolvePage(c, q.Page, q.PageSize)
 	u := service.AllService.UserService.CurUser(c)
 	gr := service.AllService.GroupService.InfoById(u.GroupId)
+	sid := service.AllService.ServerService.UserServerId(u)
 	userList := &model.UserList{}
 	if !service.AllService.UserService.IsAdmin(u) && gr.Type != model.GroupTypeShare {
 		//仅能获取到自己
 		userList.Users = append(userList.Users, u)
 		userList.Total = 1
 	} else {
-		userList = service.AllService.UserService.ListByGroupId(u.GroupId, q.Page, q.PageSize)
+		userList = service.AllService.UserService.ListByGroupIdAndServer(u.GroupId, sid, q.Page, q.PageSize)
 	}
 
 	data := make([]*apiResp.UserPayload, 0, len(userList.Users))
@@ -82,12 +83,13 @@ func (g *Group) Peers(c *gin.Context) {
 	}
 	q.Page, q.PageSize = apiReq.ResolvePage(c, q.Page, q.PageSize)
 	gr := service.AllService.GroupService.InfoById(u.GroupId)
+	sid := service.AllService.ServerService.UserServerId(u)
 	users := make([]*model.User, 0, 1)
 	if !service.AllService.UserService.IsAdmin(u) && gr.Type != model.GroupTypeShare {
 		//仅能获取到自己
 		users = append(users, u)
 	} else {
-		users = service.AllService.UserService.ListIdAndNameByGroupId(u.GroupId)
+		users = service.AllService.UserService.ListIdAndNameByGroupIdAndServer(u.GroupId, sid)
 	}
 
 	namesById := make(map[uint]string, len(users))

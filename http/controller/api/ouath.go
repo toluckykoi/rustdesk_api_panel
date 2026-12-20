@@ -66,6 +66,12 @@ func (o *Oauth) OidcAuth(c *gin.Context) {
 		// /auth-query 必须带同一 HttpOnly cookie, 防止 state 泄露后被换走 token。
 		loginToken = utils.RandomString(32)
 	}
+	// 通过 /s/<code>/ 显式接入时记录目标服务端:
+	// 自动注册的账号归属该服务端, 轮询兑换时也要求是同一服务端, 防止 state 跨服务端使用
+	srvId := uint(0)
+	if srv, explicit := service.AllService.ServerService.ExplicitServer(c); explicit {
+		srvId = srv.Id
+	}
 	service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
 		Action:     service.OauthActionTypeLogin,
 		Id:         f.Id,
@@ -74,6 +80,7 @@ func (o *Oauth) OidcAuth(c *gin.Context) {
 		DeviceName: f.DeviceInfo.Name,
 		DeviceOs:   f.DeviceInfo.Os,
 		DeviceType: f.DeviceInfo.Type,
+		ServerId:   srvId,
 		Verifier:   verifier,
 		Nonce:      nonce,
 		LoginToken: loginToken,
@@ -186,6 +193,33 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 		})
 		return nil, nil, ""
 	}
+	// 所属服务端被禁用或与显式指定的服务端不一致时不允许登录
+	srvSvc := service.AllService.ServerService
+	if !srvSvc.UserServerEnabled(u) {
+		errMsg := response.TranslateMsg(c, "ServerDisabled")
+		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg, "body": oauthErrBody(errMsg)})
+		return nil, nil, ""
+	}
+	srvId := uint(0)
+	if srv, explicit := srvSvc.ExplicitServer(c); explicit {
+		srvId = srv.Id
+		// state 在另一个显式服务端下发起时不允许跨服务端兑换
+		if v.ServerId != 0 && v.ServerId != srv.Id {
+			errMsg := response.TranslateMsg(c, "NoAccess")
+			c.JSON(http.StatusBadRequest, gin.H{"error": errMsg, "body": oauthErrBody(errMsg)})
+			return nil, nil, ""
+		}
+		if !srvSvc.IsSuperAdmin(u) && srvSvc.UserServerId(u) != srv.Id {
+			errMsg := response.TranslateMsg(c, "NoAccess")
+			c.JSON(http.StatusBadRequest, gin.H{"error": errMsg, "body": oauthErrBody(errMsg)})
+			return nil, nil, ""
+		}
+	} else if v.ServerId != 0 {
+		// state 是在显式服务端下发起, 必须回到同一服务端前缀兑换
+		errMsg := response.TranslateMsg(c, "NoAccess")
+		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg, "body": oauthErrBody(errMsg)})
+		return nil, nil, ""
+	}
 
 	// 删除 OAuth 缓存
 	service.AllService.OauthService.DeleteOauthCache(q.Code)
@@ -193,6 +227,7 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 	// 创建登录日志并生成用户令牌
 	ut, token = service.AllService.UserService.Login(u, &model.LoginLog{
 		UserId:   u.Id,
+		ServerId: srvId,
 		Client:   v.DeviceType,
 		DeviceId: v.Id,
 		Uuid:     v.Uuid,
@@ -357,8 +392,8 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 				return
 			}
 
-			//自动注册
-			err, user = service.AllService.UserService.RegisterByOauth(oauthUser, op)
+			//自动注册(显式服务端下首登时归属该服务端)
+			err, user = service.AllService.UserService.RegisterByOauthToServer(oauthUser, op, oauthCache.ServerId)
 			if err != nil || user == nil || user.Id == 0 {
 				msg := "OauthFailed"
 				if err != nil {

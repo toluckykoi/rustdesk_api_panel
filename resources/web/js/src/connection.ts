@@ -5,6 +5,13 @@ import { loadVp9 } from "./codec";
 import * as sha256 from "fast-sha256";
 import * as globals from "./globals";
 import { decompress, mapKey, sleep } from "./common";
+import {
+  sessionGet,
+  sessionSet,
+  isAuthorizedPeer,
+  isLoggedIn,
+  getSharePeerId,
+} from "./ljw";
 
 const PORT = 21116;
 // only the first is used to init `HOST`
@@ -13,18 +20,54 @@ const HOSTS = [
   "rs-cn.rustdesk.com",
   "rs-us.rustdesk.com",
 ];
-let HOST = localStorage.getItem("rendezvous-server") || HOSTS[0];
+let HOST = sessionGet("rendezvous-server") || HOSTS[0];
 //根据协议设置为ws或wss
-const SCHEMA=location.protocol=="https:"?"wss://":"ws://";
+const SCHEMA = location.protocol == "https:" ? "wss://" : "ws://";
 
 type MsgboxCallback = (type: string, title: string, text: string) => void;
 type DrawCallback = (data: Uint8Array) => void;
-//const cursorCanvas = document.createElement("canvas");
+
+// 单个文件传输任务
+type UploadFile = {
+  name: string;
+  data: Uint8Array;
+  lastModified: number;
+};
+type FileJob = {
+  id: number;
+  isUpload: boolean;
+  remotePath: string;
+  entries: message.FileEntry[];
+  // 下载: 已收到的分块
+  files: { [fileNum: number]: { chunks: Uint8Array[]; size: number; received: number } };
+  // 上传: 待发送的数据
+  uploads: UploadFile[];
+  lastProgress: number;
+  // 上传状态机
+  curFile: number;
+  sending: boolean;
+  confirmed: boolean;
+  blkId: number;
+  sentBytes: number;
+};
+
+const BLOCK_SIZE = 128 * 1024;
+
+// Dart 侧布尔参数有 bool 与 "true"/"false" 字符串两种形态
+function toBool(v: any): boolean {
+  return v === true || v === "true" || v === 1 || v === "1";
+}
+
+// 远端路径拼接: 按目标目录已有分隔符风格拼接
+function joinRemotePath(dir: string, name: string): string {
+  if (!dir) return name;
+  const sep = dir.indexOf("\\") >= 0 && dir.indexOf("/") < 0 ? "\\" : "/";
+  return dir.replace(/[\\/]+$/, "") + sep + name;
+}
+
 
 export default class Connection {
-  _msgs: any[];
   _ws: Websock | undefined;
-  _interval: any;
   _id: string;
   _hash: message.Hash | undefined;
   _msgbox: MsgboxCallback;
@@ -35,32 +78,55 @@ export default class Connection {
   _password: Uint8Array | undefined;
   _options: any;
   _videoTestSpeed: number[];
-  //_cursors: { [name: number]: any };
+  // 解码流水线: 只保留最新一帧, 避免解码积压导致延迟累积
+  _videoQueue: message.VideoFrame[];
+  _decoding: boolean;
+  // 文件传输任务表
+  _fileJobs: { [id: number]: FileJob };
+  // 是否为文件传输连接(Dart 的 connect_file_transfer)
+  _isFileTransfer: boolean;
+  // 远端当前目录(用于页面内上传按钮定位目标目录)
+  _remoteDir: string;
 
   constructor() {
     this._msgbox = globals.msgbox;
     this._draw = globals.draw;
-    this._msgs = [];
     this._id = "";
     this._videoTestSpeed = [0, 0];
-    //this._cursors = {};
+    this._videoQueue = [];
+    this._decoding = false;
+    this._fileJobs = {};
+    this._isFileTransfer = false;
+    this._remoteDir = "";
   }
 
-  async start(id: string) {
+  async start(id: string, isFileTransfer: boolean = false) {
+    // 未登录且不是当前标签页分享授权的设备, 不允许建立连接
+    if (!isAuthorizedPeer(id)) {
+      // Dart 会话页在 setByName("connect") 之后才注册 onGlobalEvent,
+      // 延后一个事件循环再弹窗, 否则回调尚未就绪
+      setTimeout(() => this.msgbox("error", "Login Required", "请先登录后使用 / Please login first"), 0);
+      return;
+    }
+    this._isFileTransfer = !!isFileTransfer;
     try {
       await this._start(id);
     } catch (e: any) {
       this.msgbox(
         "error",
         "Connection Error",
-        e.type == "close" ? "Reset by the peer" : String(e)
+        e && e.type == "close" ? "Reset by the peer" : String(e)
       );
+      globals.updateClient(this._id || id, { authorized: false });
     }
   }
 
   async _start(id: string) {
     if (!this._options) {
-      this._options = globals.getPeers()[id] || {};
+      // 直接引用缓存中的 peer 对象, setOption 原地修改后能被 savePeer 持久化
+      const peers = globals.getPeers() as any;
+      if (!peers[id]) peers[id] = {};
+      this._options = peers[id];
     }
     if (!this._password) {
       const p = this.getOption("password");
@@ -72,30 +138,32 @@ export default class Connection {
         }
       }
     }
-    this._interval = setInterval(() => {
-      while (this._msgs.length) {
-        this._ws?.sendMessage(this._msgs[0]);
-        this._msgs.splice(0, 1);
-      }
-    }, 1);
     this.loadVideoDecoder();
     const uri = getDefaultUri();
     const ws = new Websock(uri, true);
     this._ws = ws;
     this._id = id;
+    // 注册到 Dart 侧依赖的客户端状态表(clients_state / connect_statue)
+    globals.registerClient(id, {
+      peer_id: id,
+      is_file_transfer: this._isFileTransfer,
+      authorized: false,
+    });
     console.log(
       new Date() + ": Conntecting to rendezvoous server: " + uri + ", for " + id
     );
     await ws.open();
     console.log(new Date() + ": Connected to rendezvoous server");
-    const conn_type = rendezvous.ConnType.DEFAULT_CONN;
+    const conn_type = this._isFileTransfer
+      ? rendezvous.ConnType.FILE_TRANSFER
+      : rendezvous.ConnType.DEFAULT_CONN;
     const nat_type = rendezvous.NatType.SYMMETRIC;
     const punch_hole_request = rendezvous.PunchHoleRequest.fromPartial({
       id,
-      licence_key: localStorage.getItem("key") || undefined,
+      licence_key: sessionGet("key") || undefined,
       conn_type,
       nat_type,
-      token: localStorage.getItem("access_token") || undefined,
+      token: sessionGet("access_token") || undefined,
     });
     ws.sendRendezvous({ punch_hole_request });
     const msg = (await ws.next()) as rendezvous.RendezvousMessage;
@@ -148,7 +216,7 @@ export default class Connection {
     console.log(new Date() + ": Connected to relay server");
     this._ws = ws;
     const request_relay = rendezvous.RequestRelay.fromPartial({
-      licence_key: localStorage.getItem("key") || undefined,
+      licence_key: sessionGet("key") || undefined,
       uuid,
     });
     ws.sendRendezvous({ request_relay });
@@ -161,7 +229,7 @@ export default class Connection {
     if (pk) {
       const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
       try {
-        pk = await globals.verify(pk, localStorage.getItem("key") || RS_PK);
+        pk = await globals.verify(pk, sessionGet("key") || RS_PK);
         if (pk) {
           const idpk = message.IdPk.decode(pk);
           if (idpk.id == this._id) {
@@ -236,14 +304,22 @@ export default class Connection {
 
   async msgLoop() {
     while (true) {
-      const msg = (await this._ws?.next()) as message.Message;
+      if (!this._ws) return;
+      let msg: message.Message;
+      try {
+        msg = (await this._ws?.next()) as message.Message;
+      } catch (e) {
+        // 连接已断开, 退出循环
+        console.info("msgLoop exit:", e);
+        return;
+      }
       // console.log("msg", msg);
       if (msg?.hash) {
         this._hash = msg?.hash;
-        const tmp = this.getOption('tmppwd')
-        if(!this._password && tmp){
+        const tmp = this.getOption("tmppwd");
+        if (!this._password && tmp) {
           this._password = Uint8Array.from(JSON.parse("[" + tmp + "]"));
-          this.setOption('tmppwd', '')
+          this.setOption("tmppwd", "");
         }
         if (!this._password)
           this.msgbox("input-password", "Password Required", "");
@@ -257,6 +333,7 @@ export default class Connection {
       } else if (msg?.login_response) {
         const r = msg?.login_response;
         if (r.error) {
+          globals.updateClient(this._id, { authorized: false });
           if (r.error == "Wrong Password") {
             this._password = undefined;
             this.msgbox(
@@ -284,40 +361,20 @@ export default class Connection {
         } catch (e) {
           console.error(e);
         }
-        // globals.pushEvent("clipboard", cb);
       } else if (msg?.cursor_data) {
         const cd = msg?.cursor_data;
         const c = await decompress(cd.colors);
         if (!c) continue;
         cd.colors = c;
         globals.pushEvent("cursor_data", cd);
-        /*
-        let ctx = cursorCanvas.getContext("2d");
-        cursorCanvas.width = cd.width;
-        cursorCanvas.height = cd.height;
-        let imgData = new ImageData(
-          new Uint8ClampedArray(c),
-          cd.width,
-          cd.height
-        );
-        ctx?.clearRect(0, 0, cd.width, cd.height);
-        ctx?.putImageData(imgData, 0, 0);
-        let url = cursorCanvas.toDataURL();
-        const img = document.createElement("img");
-        img.src = url;
-        this._cursors[cd.id] = img;
-        //cursorCanvas.width /= 2.;
-        //cursorCanvas.height /= 2.;
-        //ctx?.drawImage(img, cursorCanvas.width, cursorCanvas.height);
-        url = cursorCanvas.toDataURL();
-        document.body.style.cursor =
-          "url(" + url + ")" + cd.hotx + " " + cd.hoty + ", default";
-        console.log(document.body.style.cursor);
-        */
       } else if (msg?.cursor_id) {
         globals.pushEvent("cursor_id", { id: msg?.cursor_id });
       } else if (msg?.cursor_position) {
         globals.pushEvent("cursor_position", msg?.cursor_position);
+      } else if (msg?.file_response) {
+        await this.handleFileResponse(msg.file_response);
+      } else if (msg?.file_action) {
+        this.handleFileAction(msg.file_action);
       } else if (msg?.misc) {
         if (!this.handleMisc(msg?.misc)) break;
       } else if (msg?.audio_frame) {
@@ -331,15 +388,19 @@ export default class Connection {
   }
 
   draw(frame: any) {
+    // 只调用一次绘制回调: 默认回调即 globals.draw, 此处再调一次会导致每帧重复渲染
     this._draw?.(frame);
-    globals.draw(frame);
   }
 
   close() {
-    this._msgs = [];
-    clearInterval(this._interval);
+    this._videoQueue = [];
     this._ws?.close();
+    this._ws = undefined;
     this._videoDecoder?.close();
+    this._videoDecoder = undefined;
+    this._fileJobs = {};
+    if (this._id) globals.removeClient(this._id);
+    globals.hideUploadButton?.();
   }
 
   refresh() {
@@ -375,8 +436,9 @@ export default class Connection {
   }
 
   async reconnect() {
+    const isFt = this._isFileTransfer;
     this.close();
-    await this.start(this._id);
+    await this.start(this._id, isFt);
   }
 
   _sendLoginMessage(password: Uint8Array | undefined = undefined) {
@@ -386,7 +448,13 @@ export default class Connection {
       my_name: "web", // to-do
       password,
       option: this.getOptionMessage(),
-      video_ack_required: true,
+      file_transfer: this._isFileTransfer
+        ? message.FileTransfer.fromPartial({
+            dir: this._remoteDir || "",
+            show_hidden: true,
+          })
+        : undefined,
+      video_ack_required: !this._isFileTransfer,
     });
     this._ws?.sendMessage({ login_request });
   }
@@ -428,24 +496,67 @@ export default class Connection {
     this._ws?.sendMessage({ misc });
   }
 
+  // 视频帧入队: 解码跟不上时丢弃旧帧, 只保留最新一帧, 避免延迟累积
   handleVideoFrame(vf: message.VideoFrame) {
     if (!this._firstFrame) {
       this.msgbox("", "", "");
       this._firstFrame = true;
     }
-    if (vf.vp9s) {
+    if (!vf.vp9s || !vf.vp9s.frames.length) return;
+    if (this._videoQueue.length > 1) {
+      // 丢弃积压的旧帧
+      this._videoQueue.splice(0, this._videoQueue.length - 1);
+    }
+    this._videoQueue.push(vf);
+    if (!this._decoding) {
+      this._processVideoQueue();
+    }
+  }
+
+  async _processVideoQueue() {
+    this._decoding = true;
+    while (this._videoQueue.length) {
+      const vf = this._videoQueue.shift()!;
+      try {
+        await this._decodeOneFrame(vf);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    this._decoding = false;
+  }
+
+  _decodeOneFrame(vf: message.VideoFrame): Promise<void> {
+    return new Promise((resolve) => {
       const dec = this._videoDecoder;
-      var tm = new Date().getTime();
-      var i = 0;
-      const n = vf.vp9s?.frames.length;
-      vf.vp9s.frames.forEach((f) => {
-        dec.processFrame(f.data.slice(0).buffer, (ok: any) => {
+      const frames = vf.vp9s?.frames || [];
+      const n = frames.length;
+      if (!dec || !n) {
+        if (n) this.sendVideoReceived();
+        resolve();
+        return;
+      }
+      const tm = new Date().getTime();
+      let i = 0;
+      let done = false;
+      let guardTimer: any = 0;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (guardTimer) clearTimeout(guardTimer);
+        this.sendVideoReceived();
+        resolve();
+      };
+      frames.forEach((f) => {
+        // 直接传入精确尺寸的 ArrayBuffer, 避免 f.data.buffer 携带多余数据
+        const buf = f.data.byteOffset === 0 && f.data.byteLength === f.data.buffer.byteLength
+          ? (f.data.buffer as ArrayBuffer)
+          : f.data.slice().buffer;
+        dec.processFrame(buf, (ok: any) => {
           i++;
-          if (i == n) this.sendVideoReceived();
-          if (ok && dec.frameBuffer && n == i) {
+          if (ok && dec.frameBuffer && i == n) {
             this.draw(dec.frameBuffer);
-            const now = new Date().getTime();
-            var elapsed = now - tm;
+            const elapsed = new Date().getTime() - tm;
             this._videoTestSpeed[1] += elapsed;
             this._videoTestSpeed[0] += 1;
             if (this._videoTestSpeed[0] >= 30) {
@@ -458,21 +569,38 @@ export default class Connection {
               this._videoTestSpeed = [0, 0];
             }
           }
+          if (i == n) finish();
         });
       });
-    }
+      // 兜底: 解码器回调异常时避免流水线卡死
+      guardTimer = setTimeout(finish, 3000);
+    });
   }
 
   handlePeerInfo(pi: message.PeerInfo) {
     this._peerInfo = pi;
-    if (pi.displays.length == 0) {
-      this.msgbox("error", "Remote Error", "No Display");
-      return;
+    if (!this._isFileTransfer) {
+      if (pi.displays.length == 0) {
+        this.msgbox("error", "Remote Error", "No Display");
+        return;
+      }
+      this.msgbox("success", "Successful", "Connected, waiting for image...");
     }
-    this.msgbox("success", "Successful", "Connected, waiting for image...");
-    globals.pushEvent("peer_info", pi);
-    const p = this.shouldAutoLogin();
-    if (p) this.inputOsPassword(p);
+    // Dart 文件页按该字段判断进入文件管理界面
+    const payload: any = pi;
+    if (this._isFileTransfer) payload.is_file_transfer = "true";
+    globals.pushEvent("peer_info", payload);
+    globals.updateClient(this._id, {
+      authorized: true,
+      is_file_transfer: this._isFileTransfer,
+      name: pi.username || pi.hostname || "",
+    });
+    if (this._isFileTransfer) {
+      globals.showUploadButton && globals.showUploadButton();
+    } else {
+      const p = this.shouldAutoLogin();
+      if (p) this.inputOsPassword(p);
+    }
     const username = this.getOption("info")?.username;
     if (username && !pi.username) pi.username = username;
     this.setOption("info", pi);
@@ -506,7 +634,8 @@ export default class Connection {
         misc.audio_format.sample_rate
       );
     } else if (misc.chat_message) {
-      globals.pushEvent("chat", { text: misc.chat_message.text });
+      // Dart 侧监听的事件名为 chat_client_mode / chat_server_mode
+      globals.pushEvent("chat_client_mode", { text: misc.chat_message.text });
     } else if (misc.permission_info) {
       const p = misc.permission_info;
       console.info("Change permission " + p.permission + " -> " + p.enabled);
@@ -548,6 +677,7 @@ export default class Connection {
     return this._options[name];
   }
 
+  // 选项写回: 通过 globals 的节流持久化, 避免每次按键都全量序列化 localStorage
   setOption(name: string, value: any) {
     if (value == undefined) {
       delete this._options[name];
@@ -555,9 +685,7 @@ export default class Connection {
       this._options[name] = value;
     }
     this._options["tm"] = new Date().getTime();
-    const peers = globals.getPeers();
-    peers[this._id] = this._options;
-    localStorage.setItem("peers", JSON.stringify(peers));
+    globals.savePeer(this._id, this._options);
   }
 
   inputKey(
@@ -725,50 +853,564 @@ export default class Connection {
 
   loadVideoDecoder() {
     this._videoDecoder?.close();
+    this._videoDecoder = undefined;
     loadVp9((decoder: any) => {
       this._videoDecoder = decoder;
       console.log("vp9 loaded");
-      console.log(decoder);
     });
+  }
+
+  // ==================== 文件传输 ====================
+
+  sendChat(text: string) {
+    const misc = message.Misc.fromPartial({
+      chat_message: message.ChatMessage.fromPartial({ text }),
+    });
+    this._ws?.sendMessage({ misc });
+  }
+
+  // 读取远端目录
+  readRemoteDir(json: string) {
+    try {
+      const n = JSON.parse(json);
+      if (n.path) this._remoteDir = n.path;
+      const file_action = message.FileAction.fromPartial({
+        read_dir: message.ReadDir.fromPartial({
+          path: n.path,
+          include_hidden: toBool(n.include_hidden) || toBool(n.show_hidden),
+        }),
+      });
+      this._ws?.sendMessage({ file_action });
+    } catch (e) {
+      console.error("Failed to read remote dir:", e);
+    }
+  }
+
+  // 递归读取远端目录(删除前收集)
+  readDirRecursive(json: string) {
+    try {
+      const n = JSON.parse(json);
+      if (n.is_remote !== undefined && !toBool(n.is_remote)) return;
+      const file_action = message.FileAction.fromPartial({
+        all_files: message.ReadAllFiles.fromPartial({
+          id: Number(n.id) || 0,
+          path: n.path,
+          include_hidden: toBool(n.include_hidden) || toBool(n.show_hidden),
+        }),
+      });
+      this._ws?.sendMessage({ file_action });
+    } catch (e) {
+      console.error("Failed to read dir recursive:", e);
+    }
+  }
+
+  // Dart 的 is_remote: "true" 表示操作远端(下载/远端目录操作), "false" 表示本地
+  createDir(json: string) {
+    try {
+      const n = JSON.parse(json);
+      if (n.is_remote !== undefined && !toBool(n.is_remote)) return;
+      const file_action = message.FileAction.fromPartial({
+        create: message.FileDirCreate.fromPartial({
+          id: Number(n.id) || 0,
+          path: n.path,
+        }),
+      });
+      this._ws?.sendMessage({ file_action });
+    } catch (e) {
+      console.error("Failed to create dir:", e);
+    }
+  }
+
+  removeFile(json: string) {
+    try {
+      const n = JSON.parse(json);
+      if (n.is_remote !== undefined && !toBool(n.is_remote)) return;
+      const file_action = message.FileAction.fromPartial({
+        remove_file: message.FileRemoveFile.fromPartial({
+          id: Number(n.id) || 0,
+          path: n.path,
+          file_num: Number(n.file_num) || 0,
+        }),
+      });
+      this._ws?.sendMessage({ file_action });
+    } catch (e) {
+      console.error("Failed to remove file:", e);
+    }
+  }
+
+  removeAllEmptyDirs(json: string) {
+    try {
+      const n = JSON.parse(json);
+      if (n.is_remote !== undefined && !toBool(n.is_remote)) return;
+      const file_action = message.FileAction.fromPartial({
+        remove_dir: message.FileRemoveDir.fromPartial({
+          id: Number(n.id) || 0,
+          path: n.path,
+          recursive: true,
+        }),
+      });
+      this._ws?.sendMessage({ file_action });
+    } catch (e) {
+      console.error("Failed to remove empty dirs:", e);
+    }
+  }
+
+  cancelJob(id: any) {
+    const jid = Number(id) || 0;
+    delete this._fileJobs[jid];
+    const file_action = message.FileAction.fromPartial({
+      cancel: message.FileTransferCancel.fromPartial({ id: jid }),
+    });
+    this._ws?.sendMessage({ file_action });
+  }
+
+  // 覆盖确认: 继续传输 / 跳过
+  confirmOverrideFile(json: string) {
+    try {
+      const n = JSON.parse(json);
+      const need = toBool(n.need_override);
+      const id = Number(n.id) || 0;
+      const file_action = message.FileAction.fromPartial({
+        send_confirm: message.FileTransferSendConfirmRequest.fromPartial({
+          id,
+          file_num: Number(n.file_num) || 0,
+          offset_blk: need ? 0 : undefined,
+          skip: need ? undefined : true,
+        }),
+      });
+      this._ws?.sendMessage({ file_action });
+      const job = this._fileJobs[id];
+      if (job && job.isUpload) {
+        if (need) {
+          job.confirmed = true;
+          this._uploadSendBlocks(job);
+        } else {
+          this._uploadBegin(job, job.curFile + 1);
+        }
+      }
+    } catch (e) {
+      console.error("Failed to confirm override:", e);
+    }
+  }
+
+  // 页面内上传入口(浮动按钮调用): 上传到当前远端目录
+  async uploadFiles() {
+    const id = (Date.now() % 1000000000) + 1;
+    await this._startUpload(this._remoteDir || "", id, 0);
+  }
+
+  // 发送文件: Dart 侧语义 is_remote="true" 表示源在远端(下载), "false" 表示上传
+  async sendFiles(json: string) {
+    try {
+      const n = JSON.parse(json);
+      const id = Number(n.id) || 0;
+      const isRemote = toBool(n.is_remote);
+      const includeHidden = toBool(n.include_hidden) || toBool(n.show_hidden);
+      if (isRemote) {
+        this._startDownload(id, n.path || "", includeHidden, Number(n.file_num) || 0);
+      } else {
+        await this._startUpload(n.path || this._remoteDir || "", id, Number(n.file_num) || 0);
+      }
+    } catch (e) {
+      console.error("Failed to send files:", e);
+    }
+  }
+
+  // 下载: 请对端发送 path 指定的文件
+  _startDownload(id: number, path: string, includeHidden: boolean, fileNum: number) {
+    this._fileJobs[id] = {
+      id,
+      isUpload: false,
+      remotePath: path,
+      entries: [],
+      files: {},
+      uploads: [],
+      lastProgress: 0,
+      curFile: 0,
+      sending: false,
+      confirmed: false,
+      blkId: 0,
+      sentBytes: 0,
+    };
+    const file_action = message.FileAction.fromPartial({
+      send: message.FileTransferSendRequest.fromPartial({
+        id,
+        path,
+        include_hidden: includeHidden,
+        file_num: fileNum,
+      }),
+    });
+    this._ws?.sendMessage({ file_action });
+  }
+
+  // 上传: 浏览器选择本地文件, 发送到远端 targetDir 目录
+  async _startUpload(targetDir: string, id: number, fileNum: number) {
+    const picked = await pickLocalFiles();
+    if (!picked.length) {
+      globals.pushEvent("job_done", { id: String(id), file_num: "-1" });
+      return;
+    }
+    const entries: message.FileEntry[] = [];
+    const uploads: UploadFile[] = [];
+    for (let i = 0; i < picked.length; i++) {
+      const f = picked[i];
+      const data = new Uint8Array(await f.arrayBuffer());
+      entries.push(
+        message.FileEntry.fromPartial({
+          entry_type: message.FileType.File,
+          name: f.name,
+          is_hidden: false,
+          size: data.length,
+          modified_time: Math.floor(f.lastModified / 1000),
+        })
+      );
+      uploads.push({ name: f.name, data, lastModified: f.lastModified });
+    }
+    const job: FileJob = {
+      id,
+      isUpload: true,
+      remotePath: targetDir,
+      entries,
+      files: {},
+      uploads,
+      lastProgress: 0,
+      curFile: 0,
+      sending: false,
+      confirmed: false,
+      blkId: 0,
+      sentBytes: 0,
+    };
+    this._fileJobs[id] = job;
+    const file_action = message.FileAction.fromPartial({
+      receive: message.FileTransferReceiveRequest.fromPartial({
+        id,
+        path: targetDir,
+        files: entries,
+        file_num: fileNum,
+      }),
+    });
+    this._ws?.sendMessage({ file_action });
+    this._uploadBegin(job, fileNum);
+  }
+
+  // 对端版本 >= 1.1.10 才支持覆盖检测(digest / send_confirm 握手)
+  _overwriteDetection(): boolean {
+    return compareVersion(this._peerInfo?.version || "", "1.1.10") >= 0;
+  }
+
+  // 开始处理上传任务中的第 fileIdx 个文件
+  _uploadBegin(job: FileJob, fileIdx: number) {
+    job.curFile = fileIdx;
+    job.confirmed = false;
+    job.sending = false;
+    job.blkId = 0;
+    job.sentBytes = 0;
+    if (fileIdx >= job.uploads.length) {
+      this._uploadDone(job);
+      return;
+    }
+    const f = job.uploads[fileIdx];
+    if (this._overwriteDetection()) {
+      // 先发 digest, 等对端 send_confirm 后再发数据
+      this._ws?.sendMessage({
+        file_response: message.FileResponse.fromPartial({
+          digest: message.FileTransferDigest.fromPartial({
+            id: job.id,
+            file_num: fileIdx,
+            last_modified: Math.floor(f.lastModified / 1000),
+            file_size: f.data.length,
+          }),
+        }),
+      });
+    } else {
+      this._uploadSendBlocks(job);
+    }
+  }
+
+  _uploadDone(job: FileJob) {
+    // 先通知对端写结束, 等对端回 FileResponse.done 后再收尾(_onUploadAck)
+    job.sending = true;
+    this._ws?.sendMessage({
+      file_response: message.FileResponse.fromPartial({
+        done: message.FileTransferDone.fromPartial({
+          id: job.id,
+          file_num: job.uploads.length,
+        }),
+      }),
+    });
+  }
+
+  _onUploadAck(job: FileJob, fileNum: number) {
+    delete this._fileJobs[job.id];
+    globals.pushEvent("job_done", {
+      id: String(job.id),
+      file_num: String(fileNum),
+    });
+  }
+
+  // 按 128KB 分块发送当前文件, 完成后自动进入下一个文件
+  _uploadSendBlocks(job: FileJob) {
+    if (job.sending) return;
+    job.sending = true;
+    const fileNum = job.curFile;
+    const f = job.uploads[fileNum];
+    const total = f.data.length;
+    let offset = job.sentBytes;
+    const step = () => {
+      // 任务被取消或连接已关闭
+      if (this._fileJobs[job.id] !== job) return;
+      // 发送缓冲积压时等待, 避免把整文件一次性塞进内存
+      if ((this._ws?.bufferedAmount?.() ?? 0) > 4 * 1024 * 1024) {
+        setTimeout(step, 20);
+        return;
+      }
+      if (offset >= total) {
+        job.sending = false;
+        this._uploadBegin(job, fileNum + 1);
+        return;
+      }
+      const end = Math.min(offset + BLOCK_SIZE, total);
+      this._ws?.sendMessage({
+        file_response: message.FileResponse.fromPartial({
+          block: message.FileTransferBlock.fromPartial({
+            id: job.id,
+            file_num: fileNum,
+            data: f.data.subarray(offset, end),
+            compressed: false,
+            blk_id: job.blkId,
+          }),
+        }),
+      });
+      offset = end;
+      job.blkId += 1;
+      job.sentBytes = offset;
+      const now = new Date().getTime();
+      if (now - job.lastProgress > 200) {
+        job.lastProgress = now;
+        globals.pushEvent("job_progress", {
+          id: String(job.id),
+          file_num: String(fileNum),
+          speed: "0",
+          finished_size: String(offset),
+        });
+      }
+      // 让出主线程, 避免一次性灌满发送缓冲
+      setTimeout(step, 0);
+    };
+    step();
+  }
+
+  handleFileAction(action: message.FileAction) {
+    const c = action.send_confirm;
+    if (!c) return;
+    const job = this._fileJobs[c.id];
+    if (!job || !job.isUpload) return;
+    if (c.file_num !== job.curFile) return;
+    if (c.skip) {
+      // 对端要求跳过当前文件
+      this._uploadBegin(job, job.curFile + 1);
+      return;
+    }
+    job.confirmed = true;
+    this._uploadSendBlocks(job);
+  }
+
+  async handleFileResponse(res: message.FileResponse) {
+    if (res.dir) {
+      const dir = res.dir;
+      if (dir.path) this._remoteDir = dir.path;
+      const job = this._fileJobs[dir.id];
+      if (job) job.entries = dir.entries || [];
+      globals.pushEvent("file_dir", {
+        value: {
+          id: dir.id,
+          path: dir.path,
+          entries: dir.entries || [],
+        },
+        is_local: "false",
+      });
+      return;
+    }
+    if (res.digest) {
+      const d = res.digest;
+      const job = this._fileJobs[d.id];
+      if (!job) return;
+      if (d.is_upload) {
+        // 对端(接收方)发现同名文件: 交给 Dart 弹窗确认覆盖
+        if (job.isUpload && d.file_num === job.curFile) {
+          const uf = job.uploads[d.file_num];
+          globals.pushEvent("override_file_confirm", {
+            id: String(d.id),
+            file_num: String(d.file_num),
+            read_path: joinRemotePath(job.remotePath || "", uf ? uf.name : ""),
+            is_upload: "true",
+            is_identical: "false",
+          });
+        }
+      } else {
+        // 下载: 从 0 开始接收
+        if (job.isUpload) return;
+        job.files[d.file_num] = { chunks: [], size: d.file_size, received: 0 };
+        this._ws?.sendMessage({
+          file_action: message.FileAction.fromPartial({
+            send_confirm: message.FileTransferSendConfirmRequest.fromPartial({
+              id: d.id,
+              file_num: d.file_num,
+              offset_blk: 0,
+            }),
+          }),
+        });
+      }
+      return;
+    }
+    if (res.block) {
+      const b = res.block;
+      const job = this._fileJobs[b.id];
+      if (!job) return;
+      let f = job.files[b.file_num];
+      if (!f) {
+        f = { chunks: [], size: 0, received: 0 };
+        job.files[b.file_num] = f;
+      }
+      let data: Uint8Array | undefined = b.data;
+      if (b.compressed) {
+        try {
+          data = await decompress(b.data);
+        } catch (e) {
+          console.error("decompress block failed", e);
+          data = undefined;
+        }
+      }
+      if (data) {
+        f.chunks.push(data);
+        f.received += data.length;
+      }
+      const now = new Date().getTime();
+      if (now - job.lastProgress > 200) {
+        job.lastProgress = now;
+        globals.pushEvent("job_progress", {
+          id: String(b.id),
+          file_num: String(b.file_num),
+          speed: "0",
+          finished_size: String(f.received),
+        });
+      }
+      return;
+    }
+    if (res.done) {
+      const d = res.done;
+      const job = this._fileJobs[d.id];
+      if (!job) {
+        // remove_file / create_dir / remove_dir 等目录操作的完成回执:
+        // Dart 用 P5 等待器(5s 超时)等 job_done/job_error, 必须转发
+        globals.pushEvent("job_done", {
+          id: String(d.id),
+          file_num: String(d.file_num),
+        });
+        return;
+      }
+      if (job.isUpload) {
+        this._onUploadAck(job, d.file_num);
+        return;
+      }
+      // 下载完成: 保存该任务已收到的所有文件
+      for (const key of Object.keys(job.files)) {
+        const k = Number(key);
+        const f = job.files[k];
+        if (f && f.chunks.length) {
+          const rawName = job.entries[k]?.name || "file_" + k;
+          // 浏览器单文件下载不允许路径分隔符
+          const name = rawName.replace(/[\\/]/g, "_");
+          globals.saveFile(name, f.chunks);
+        }
+      }
+      delete this._fileJobs[d.id];
+      globals.pushEvent("job_done", {
+        id: String(d.id),
+        file_num: String(d.file_num),
+      });
+      return;
+    }
+    if (res.error) {
+      const e = res.error;
+      delete this._fileJobs[e.id];
+      globals.pushEvent("job_error", {
+        id: String(e.id),
+        file_num: String(e.file_num),
+        err: String(e.error || ""),
+      });
+    }
   }
 }
 
+// 浏览器选择本地文件
+async function pickLocalFiles(): Promise<File[]> {
+  const w = window as any;
+  try {
+    if (w.showOpenFilePicker) {
+      const handles = await w.showOpenFilePicker({ multiple: true });
+      const files: File[] = [];
+      for (const h of handles) files.push(await h.getFile());
+      return files;
+    }
+  } catch (e) {
+    console.warn("showOpenFilePicker cancelled/failed", e);
+    return [];
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.onchange = () => {
+      resolve(input.files ? Array.from(input.files) : []);
+    };
+    input.click();
+  });
+}
+
+// 测速只在已登录/分享访客的标签页、且未配置自定义服务器时执行, 且只采用最快节点
 function testDelay() {
-  var nearest = "";
+  if (!isLoggedIn() && !getSharePeerId()) return;
+  if (sessionGet("custom-rendezvous-server")) return;
+  let best = "";
+  let bestDelay = Number.MAX_VALUE;
+  let pending = HOSTS.length;
   HOSTS.forEach((host) => {
     const now = new Date().getTime();
-    new Websock(getrUriFromRs(host), true).open().then(() => {
-      console.log("latency of " + host + ": " + (new Date().getTime() - now));
-      if (!nearest) {
-        HOST = host;
-        localStorage.setItem("rendezvous-server", host);
-      }
-    });
+    new Websock(getrUriFromRs(host), true)
+      .open()
+      .then((ws) => {
+        const delay = new Date().getTime() - now;
+        console.log("latency of " + host + ": " + delay);
+        if (delay < bestDelay) {
+          bestDelay = delay;
+          best = host;
+        }
+        ws.close();
+      })
+      .catch(() => {})
+      .finally(() => {
+        pending -= 1;
+        if (pending === 0 && best) {
+          HOST = best;
+          sessionSet("rendezvous-server", best);
+        }
+      });
   });
 }
 
 testDelay();
 
 function getDefaultUri(isRelay: Boolean = false): string {
-  const host = localStorage.getItem("custom-rendezvous-server");
+  const host = sessionGet("custom-rendezvous-server");
   return getrUriFromRs(host || HOST, isRelay);
 }
-/*
-function isHttps() {
-  return window.location.protocol === "https:"
-}
-
-function domain(uri: string) {
-    return uri.indexOf(":") > 0 ? uri.split(":")[0] : uri
-}*/
 
 function getrUriFromRs(
   uri: string,
   isRelay: Boolean = false,
   roffset: number = 0
 ): string {
-    //v2
-  //if (isHttps()) return "wss://" + domain(uri) + "/ws/" + (isRelay ? "relay" : "id");
   if (uri.indexOf(":") > 0) {
     const tmp = uri.split(":");
     const port = parseInt(tmp[1]);
@@ -788,4 +1430,16 @@ function hash(datas: (string | Uint8Array)[]): Uint8Array {
     return hasher.update(data);
   });
   return hasher.digest();
+}
+
+function compareVersion(a: string, b: string): number {
+  const pa = (a || "").replace(/^v/i, "").split(".").map((x) => parseInt(x, 10) || 0);
+  const pb = (b || "").replace(/^v/i, "").split(".").map((x) => parseInt(x, 10) || 0);
+  const n = Math.max(pa.length, pb.length);
+  for (let i = 0; i < n; i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x > y ? 1 : -1;
+  }
+  return 0;
 }

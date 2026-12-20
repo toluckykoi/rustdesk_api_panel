@@ -47,6 +47,9 @@ func (ct *DeviceGroup) Detail(c *gin.Context) {
 // @Router /admin/device_group/create [post]
 // @Security token
 func (ct *DeviceGroup) Create(c *gin.Context) {
+	if !requireSuperAdmin(c) {
+		return
+	}
 	f := &admin.DeviceGroupForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -100,6 +103,9 @@ func (ct *DeviceGroup) List(c *gin.Context) {
 // @Router /admin/device_group/update [post]
 // @Security token
 func (ct *DeviceGroup) Update(c *gin.Context) {
+	if !requireSuperAdmin(c) {
+		return
+	}
 	f := &admin.DeviceGroupForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -135,6 +141,9 @@ func (ct *DeviceGroup) Update(c *gin.Context) {
 // @Router /admin/device_group/delete [post]
 // @Security token
 func (ct *DeviceGroup) Delete(c *gin.Context) {
+	if !requireSuperAdmin(c) {
+		return
+	}
 	f := &admin.DeviceGroupForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())

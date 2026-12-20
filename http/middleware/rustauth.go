@@ -62,6 +62,25 @@ func RustAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if !service.AllService.ServerService.UserServerEnabled(user) {
+			c.JSON(401, gin.H{
+				"error": "ServerDisabled",
+			})
+			c.Abort()
+			return
+		}
+		// 显式 /s/:code/ 访问时校验账号是否属于该服务端(全局超管除外)
+		if !CheckUserServer(c, user) {
+			c.JSON(401, gin.H{
+				"error": "Unauthorized",
+			})
+			c.Abort()
+			return
+		}
+		// 未显式指定服务端时, 上下文服务端取用户所属服务端(超管/未绑定取默认服务端)
+		if _, explicit := service.AllService.ServerService.ExplicitServer(c); !explicit {
+			c.Set(service.CtxCurServerKey, service.AllService.ServerService.ForUser(user))
+		}
 
 		c.Set("curUser", user)
 		c.Set("token", token)

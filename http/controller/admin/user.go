@@ -31,7 +31,7 @@ func (ct *User) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
 	u := service.AllService.UserService.InfoById(uint(iid))
-	if u.Id > 0 {
+	if u.Id > 0 && service.AllService.ServerService.UserInScope(c, u.Id) {
 		response.Success(c, u)
 		return
 	}
@@ -66,6 +66,25 @@ func (ct *User) Create(c *gin.Context) {
 	if u.GroupId == 0 || service.AllService.GroupService.InfoById(u.GroupId).Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
+	}
+	// 多服务端权限: 超管可指定归属服务端; 服务端管理员只能在本服务端创建普通账号
+	srvSvc := service.AllService.ServerService
+	cur := service.AllService.UserService.CurUser(c)
+	sid := f.ServerIdValue()
+	if srvSvc.IsSuperAdmin(cur) {
+		if sid > 0 && srvSvc.Info(sid).Id == 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		u.ServerId = sid
+	} else {
+		if u.IsAdmin != nil && *u.IsAdmin {
+			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
+		notAdmin := false
+		u.IsAdmin = &notAdmin
+		u.ServerId = srvSvc.UserServerId(cur)
 	}
 	// 未指定初始密码时生成随机密码, 避免创建出空密码账号;
 	// 生成的初始密码随响应返回一次, 管理员可转交用户后要求其自行修改
@@ -102,9 +121,16 @@ func (ct *User) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	sid, all := service.AllService.ServerService.Scope(c)
 	res := service.AllService.UserService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.Username != "" {
 			tx.Where("username like ?", "%"+utils.EscapeLike(query.Username)+"%")
+		}
+		if !all {
+			// 服务端管理员仅可见本服务端账号
+			tx.Where("server_id = ?", sid)
+		} else if query.ServerId > 0 {
+			tx.Where("server_id = ?", query.ServerId)
 		}
 	})
 	response.Success(c, res)
@@ -141,7 +167,43 @@ func (ct *User) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	err := service.AllService.UserService.Update(u)
+	srvSvc := service.AllService.ServerService
+	old := service.AllService.UserService.InfoById(f.Id)
+	if old.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	cur := service.AllService.UserService.CurUser(c)
+	targetSid := old.ServerId
+	if !srvSvc.IsSuperAdmin(cur) {
+		// 服务端管理员仅可管理本服务端账号, 且不能提升管理员/迁移服务端
+		if srvSvc.IsSuperAdmin(old) || !srvSvc.UserInScope(c, old.Id) {
+			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
+		u.IsAdmin = nil
+		u.ServerId = old.ServerId
+	} else {
+		// 未提交 server_id 时保持原归属
+		if f.ServerId != nil {
+			targetSid = *f.ServerId
+		}
+		if targetSid > 0 && srvSvc.Info(targetSid).Id == 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		// 更新后的管理员身份: 未提交 is_admin 时保持原值
+		adminAfter := old.IsAdmin != nil && *old.IsAdmin
+		if u.IsAdmin != nil {
+			adminAfter = *u.IsAdmin
+		}
+		// 非管理员账号不能脱离具体服务端(如超级管理员被降级时自动迁回默认服务端)
+		if targetSid == 0 && !adminAfter {
+			targetSid = srvSvc.DefaultServerId()
+		}
+		u.ServerId = targetSid
+	}
+	err := service.AllService.UserService.Update(u, service.AllService.UserService.CurUser(c))
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -173,8 +235,8 @@ func (ct *User) Delete(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.InfoById(f.Id)
-	if u.Id > 0 {
-		err := service.AllService.UserService.Delete(u)
+	if u.Id > 0 && service.AllService.ServerService.UserInScope(c, u.Id) {
+		err := service.AllService.UserService.Delete(u, service.AllService.UserService.CurUser(c))
 		if err == nil {
 			response.Success(c, nil)
 			return
@@ -208,7 +270,7 @@ func (ct *User) UpdatePassword(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.InfoById(f.Id)
-	if u.Id == 0 {
+	if u.Id == 0 || !service.AllService.ServerService.UserInScope(c, u.Id) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -318,7 +380,12 @@ func (ct *User) MyOauth(c *gin.Context) {
 // groupUsers
 func (ct *User) GroupUsers(c *gin.Context) {
 	aG := service.AllService.GroupService.List(1, 999, nil)
-	aU := service.AllService.UserService.List(1, 9999, nil)
+	sid, all := service.AllService.ServerService.Scope(c)
+	aU := service.AllService.UserService.List(1, 9999, func(tx *gorm.DB) {
+		if !all {
+			tx.Where("server_id = ?", sid)
+		}
+	})
 	response.Success(c, gin.H{
 		"groups": aG.Groups,
 		"users":  aU.Users,

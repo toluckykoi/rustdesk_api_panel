@@ -182,3 +182,73 @@ other = "Le groupe contient encore des utilisateurs ; déplacez-les d'abord vers
 description = "Default group cannot be deleted."
 one = "Le groupe par défaut ne peut pas être supprimé."
 other = "Le groupe par défaut ne peut pas être supprimé."
+
+[ServerDisabled]
+description = "ServerDisabled"
+one = "The server assigned to this account is disabled. Please contact the administrator."
+other = "The server assigned to this account is disabled. Please contact the administrator."
+
+[ServerRequired]
+description = "ServerRequired"
+one = "A server must be selected."
+other = "A server must be selected."
+
+[ServerNotFound]
+description = "ServerNotFound"
+one = "Server not found."
+other = "Server not found."
+
+[ServerCodeExists]
+description = "ServerCodeExists"
+one = "Server code already exists."
+other = "Server code already exists."
+
+[ServerNameRequired]
+description = "ServerNameRequired"
+one = "Server name is required."
+other = "Server name is required."
+
+[ServerNameTooLong]
+description = "ServerNameTooLong"
+one = "Server name is too long."
+other = "Server name is too long."
+
+[ServerCodeRequired]
+description = "ServerCodeRequired"
+one = "Server code is required."
+other = "Server code is required."
+
+[ServerCodeInvalid]
+description = "ServerCodeInvalid"
+one = "Invalid server code. Use 1-32 letters, digits, underscores or hyphens."
+other = "Invalid server code. Use 1-32 letters, digits, underscores or hyphens."
+
+[ServerPortInvalid]
+description = "ServerPortInvalid"
+one = "Invalid server port. Must be between 0 and 65535."
+other = "Invalid server port. Must be between 0 and 65535."
+
+[DefaultServerCodeImmutable]
+description = "DefaultServerCodeImmutable"
+one = "The default server code cannot be changed."
+other = "The default server code cannot be changed."
+
+[DefaultServerCannotDelete]
+description = "DefaultServerCannotDelete"
+one = "The default server cannot be deleted."
+other = "The default server cannot be deleted."
+
+[ServerHasUsers]
+description = "ServerHasUsers"
+one = "This server still has users and cannot be deleted."
+other = "This server still has users and cannot be deleted."
+
+[ServerHasPeers]
+description = "ServerHasPeers"
+one = "This server still has peers and cannot be deleted."
+other = "This server still has peers and cannot be deleted."
+
+[CrossServerNotAllowed]
+description = "CrossServerNotAllowed"
+one = "Cross-server operation is not allowed."
+other = "Cross-server operation is not allowed."

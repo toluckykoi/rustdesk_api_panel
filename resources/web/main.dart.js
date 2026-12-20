@@ -88539,7 +88539,7 @@ if(s==null)return!1
 else return s!==a}}
 A.Uw.prototype={
 I(a){var s=null,r=this.c
-return A.Sl(A.aG9(r.e,!0,s,A.aq("RustDesk"+($.aEg?" (Beta) ":""),s,s,s,s,s,s,s)),B.c6,r,s,s,s,s)}}
+return A.Sl(A.aG9(r.e,!0,s,A.aq("RustDesk"+"",s,s,s,s,s,s,s)),B.c6,r,s,s,s,s)}}
 A.rs.prototype={
 ac(){var s=null
 return new A.HU(!$.nb,A.lN(!0,s,!0,!0,s,s,!1),A.lN(!0,s,!0,!0,s,s,!1),new A.j(0,0),B.i)}}

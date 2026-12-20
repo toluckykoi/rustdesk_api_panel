@@ -256,7 +256,8 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		if cfg.User.AdminGroup != "" {
 			localUser.IsAdmin = &isAdmin
 		}
-		if err := userService.Update(localUser); err != nil {
+		// LDAP 同步属于系统行为, 不传操作者, 保持"最后管理员"等保护生效
+		if err := userService.Update(localUser, nil); err != nil {
 			// If the update fails, revert to original data
 			localUser.Username = originalUsername
 			localUser.Email = originalEmail

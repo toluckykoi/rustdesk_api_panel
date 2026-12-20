@@ -33,6 +33,53 @@
     <title>RustDesk</title>
     <link rel="manifest" href="manifest.json">
     <script src="/webclient-config/index.js"></script>
+    <!-- 自托管 CanvasKit 与兜底字体：Flutter Web 默认从 unpkg.com 下载 CanvasKit、
+         从 fonts.gstatic.com 按需下载中文等兜底字体，外网不可达/被墙时中文会显示成方块(乱码)。
+         这里把默认外链重写到本站 /webclient/ 下的本地副本。 -->
+    <script>
+        (function () {
+            var cfg = window.flutterConfiguration = window.flutterConfiguration || {};
+            if (!cfg.canvasKitBaseUrl) cfg.canvasKitBaseUrl = '/webclient/canvaskit/';
+            var FONT_MAP = {
+                'k3kXo84MPvpLmixcA63oeALhL4iJ-Q7m8w.otf': 'notosanssc.otf',
+                '-nF7OG829Oofr2wohFbTp9iFOSsLA_ZJ1g.otf': 'notosanstc.otf',
+                'nKKQ-GM_FYFRJvXzVXaAPe9hMnB3Eu7mOQ.otf': 'notosanshk.otf',
+                '-F62fjtqLzI2JPCgQBnw7HFowAIO2lZ9hg.otf': 'notosansjp.otf',
+                'PbykFmXiEBPT4ITbgNA5Cgm20HTs4JMMuA.otf': 'notosanskr.otf',
+                'o-0IIpQlx3QUlC5A4PNb4j5Ba_2c7A.ttf': 'notosans.ttf',
+                'bMrnmSyK7YY-MEu6aWjPDs-ar6uWaGWuob-r0jwvS-FGJCMY.ttf': 'notoemoji.ttf',
+                'rP2up3q65FkAtHfwd-eIS2brbDN6gxP34F9jRRCe4W3gfQ8gavVFRkzrbQ.ttf': 'notosanssymbols.ttf',
+                'I_uyMoGduATTei9eI8daxVHDyfisHr71ypPqfX71-AI.ttf': 'notosanssymbols2.ttf',
+                'KFOmCnqEu92Fr1Me5WZLCzYlKw.ttf': 'roboto.ttf'
+            };
+            function localUrl(url) {
+                if (typeof url !== 'string') return url;
+                var m = url.match(/^https?:\/\/fonts\.gstatic\.com\/.*\/([^\/?#]+)(?:[?#].*)?$/);
+                if (m && FONT_MAP[m[1]]) return '/webclient/fonts-fallback/' + FONT_MAP[m[1]];
+                m = url.match(/^https?:\/\/unpkg\.com\/canvaskit-wasm@[^\/]+\/bin\/([^\/?#]+)(?:[?#].*)?$/);
+                if (m && (m[1] === 'canvaskit.js' || m[1] === 'canvaskit.wasm')) return '/webclient/canvaskit/' + m[1];
+                return url;
+            }
+            var open = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function (method, url) {
+                var args = Array.prototype.slice.call(arguments);
+                args[1] = localUrl(url);
+                return open.apply(this, args);
+            };
+            if (window.fetch) {
+                var origFetch = window.fetch;
+                window.fetch = function (input, init) {
+                    if (typeof input === 'string') {
+                        input = localUrl(input);
+                    } else if (input && typeof input.url === 'string') {
+                        var u = localUrl(input.url);
+                        if (u !== input.url) input = new Request(u, input);
+                    }
+                    return origFetch.call(this, input, init);
+                };
+            }
+        })();
+    </script>
     <script src="ogvjs-1.8.6/ogv.js"></script>
     <script type="module" crossorigin src="js/dist/index.js"></script>
     <script>
@@ -94,11 +141,16 @@
 <div class="loading">
     <div class="loader"></div>
 </div>
-<!-- This script installs service_worker.js to provide PWA functionality to
-     application. For more information, see:
-     https://developers.google.com/web/fundamentals/primers/service-workers -->
 <script>
-    var serviceWorkerVersion = '1200232272';
+    // Flutter 首帧渲染完成后移除加载圈
+    window.addEventListener('flutter-first-frame', function () {
+        var l = document.querySelector('.loading');
+        if (l && l.parentNode) l.parentNode.removeChild(l);
+    });
+</script>
+<!-- 不再注册 Flutter Service Worker：自托管面板升级后旧缓存会继续提供过期的
+     main.dart.js，且等待 SW 激活会拖慢首屏。改为直接加载 main.dart.js。 -->
+<script>
     var scriptLoaded = false;
 
     function loadMainDartJs() {
@@ -113,76 +165,28 @@
     }
 
     if ('serviceWorker' in navigator) {
-        // Service workers are supported. Use them.
-        window.addEventListener('load', function () {
-            // Wait for registration to finish before dropping the <script> tag.
-            // Otherwise, the browser will load the script multiple times,
-            // potentially different versions.
-            var serviceWorkerUrl = 'flutter_service_worker.js?v=' + serviceWorkerVersion;
-            navigator.serviceWorker.register(serviceWorkerUrl)
-                .then((reg) => {
-                    function waitForActivation(serviceWorker) {
-                        serviceWorker.addEventListener('statechange', () => {
-                            if (serviceWorker.state == 'activated') {
-                                console.log('Installed new service worker.');
-                                loadMainDartJs();
-                            }
-                        });
-                    }
-
-                    if (!reg.active && (reg.installing || reg.waiting)) {
-                        // No active web worker and we have installed or are installing
-                        // one for the first time. Simply wait for it to activate.
-                        waitForActivation(reg.installing || reg.waiting);
-                    } else if (!reg.active.scriptURL.endsWith(serviceWorkerVersion)) {
-                        // When the app updates the serviceWorkerVersion changes, so we
-                        // need to ask the service worker to update.
-                        console.log('New service worker available.');
-                        reg.update();
-                        waitForActivation(reg.installing);
-                    } else {
-                        // Existing service worker is still good.
-                        console.log('Loading app from service worker.');
-                        loadMainDartJs();
-                    }
-                });
-
-            // If service worker doesn't succeed in a reasonable amount of time,
-            // fallback to plaint <script> tag.
-            setTimeout(() => {
-                if (!scriptLoaded) {
-                    console.warn(
-                        'Failed to load app from service worker. Falling back to plain <script> tag.',
-                    );
-                    loadMainDartJs();
-                }
-            }, 4000);
+        // 清理历史遗留的 Service Worker 注册与缓存
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+            regs.forEach(function (reg) {
+                reg.unregister();
+            });
+        }).catch(function () {
         });
-    } else {
-        // Service workers not supported. Just drop the <script> tag.
-        loadMainDartJs();
+        if (window.caches && caches.keys) {
+            caches.keys().then(function (keys) {
+                keys.forEach(function (k) {
+                    caches.delete(k);
+                });
+            }).catch(function () {
+            });
+        }
     }
-</script>
-<script src="libs/firebase-app.js?8.10.1"></script>
-<script src="libs/firebase-analytics.js?8.10.1"></script>
 
-<script>
-    // Your web app's Firebase configuration
-    // For Firebase JS SDK v7.20.0 and later, measurementId is optional
-    const firebaseConfig = {
-        apiKey: "AIzaSyCgehIZk1aFP0E7wZtYRRqrfvNiNAF39-A",
-        authDomain: "rustdesk.firebaseapp.com",
-        databaseURL: "https://rustdesk.firebaseio.com",
-        projectId: "rustdesk",
-        storageBucket: "rustdesk.appspot.com",
-        messagingSenderId: "768133699366",
-        appId: "1:768133699366:web:d50faf0792cb208d7993e7",
-        measurementId: "G-9PEH85N6ZQ"
-    };
-
-    // Initialize Firebase
-    firebase.initializeApp(firebaseConfig);
-    firebase.analytics();
+    if (document.readyState === 'complete') {
+        loadMainDartJs();
+    } else {
+        window.addEventListener('load', loadMainDartJs);
+    }
 </script>
 </body>
 

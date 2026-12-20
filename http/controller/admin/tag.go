@@ -28,17 +28,16 @@ func (ct *Tag) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
 	t := service.AllService.TagService.InfoById(uint(iid))
+	if t.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
-	if !service.AllService.UserService.IsAdmin(u) && t.UserId != u.Id {
+	if !userInScope(c, t.UserId) || (!service.AllService.UserService.IsAdmin(u) && t.UserId != u.Id) {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	if t.Id > 0 {
-		response.Success(c, t)
-		return
-	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-	return
+	response.Success(c, t)
 }
 
 // Create 创建标签
@@ -66,6 +65,10 @@ func (ct *Tag) Create(c *gin.Context) {
 	t := f.ToTag()
 	if t.UserId == 0 || service.AllService.UserService.InfoById(t.UserId).Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if !userInScope(c, t.UserId) {
+		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
 	// 集合必须属于目标用户, 避免标签与集合归属不一致
@@ -102,6 +105,7 @@ func (ct *Tag) List(c *gin.Context) {
 		return
 	}
 	res := service.AllService.TagService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+		scopeUserWhere(c, tx, "user_id")
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
 		})
@@ -142,7 +146,7 @@ func (ct *Tag) Update(c *gin.Context) {
 		return
 	}
 	ex := service.AllService.TagService.InfoById(f.Id)
-	if ex.Id == 0 {
+	if ex.Id == 0 || !userInScope(c, ex.UserId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -186,7 +190,7 @@ func (ct *Tag) Delete(c *gin.Context) {
 		return
 	}
 	ex := service.AllService.TagService.InfoById(f.Id)
-	if ex.Id == 0 {
+	if ex.Id == 0 || !userInScope(c, ex.UserId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
