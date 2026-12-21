@@ -1,6 +1,7 @@
-FROM rustdesk/rustdesk-server-s6:latest AS server
+# 官方 rustdesk/rustdesk-server-s6 的阿里云镜像
+FROM registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-server-s6-base:latest AS server
 
-FROM alpine
+FROM registry.cn-hangzhou.aliyuncs.com/alidock_svc/alpine:latest
 
 ARG BUILDARCH
 WORKDIR /app

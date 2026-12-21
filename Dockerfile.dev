@@ -4,7 +4,7 @@ ARG BUILDARCH=amd64
 
 # Stage 1: Builder Stage
 # FROM golang:${GO_VERSION}-alpine AS builder
-FROM crazymax/xgo:${GO_VERSION} AS builder-backend
+FROM registry.cn-hangzhou.aliyuncs.com/alidock_svc/xgo:${GO_VERSION} AS builder-backend
 
 # Set up working directory
 WORKDIR /app
@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -installsuffix cgo -o release/apimain cmd/apimain.go
 
 # Stage 2: Frontend Build Stage (builder2)
-FROM node:18-alpine AS builder-admin-frontend
+FROM registry.cn-hangzhou.aliyuncs.com/alidock_svc/node:18-alpine AS builder-admin-frontend
 
 # Set working directory
 WORKDIR /frontend
@@ -57,7 +57,7 @@ RUN if [ "$COUNTRY" = "CN" ] ; then \
 
 
 # Stage 2: Final Image
-FROM alpine:latest
+FROM registry.cn-hangzhou.aliyuncs.com/alidock_svc/alpine:latest
 
 # Set up working directory
 WORKDIR /app

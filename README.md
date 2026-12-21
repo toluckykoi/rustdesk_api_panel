@@ -93,7 +93,7 @@ docker run -d --name rustdesk-api -p 21114:21114 \
   -e RUSTDESK_API_RUSTDESK_RELAY_SERVER=192.168.1.66:21117 \
   -e RUSTDESK_API_RUSTDESK_API_SERVER=http://192.168.1.66:21114 \
   -e RUSTDESK_API_RUSTDESK_KEY=<key> \
-  lejianwen/rustdesk-api
+  registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-api:latest
 ```
 
 或使用仓库内的 `docker-compose.yaml`：
@@ -102,7 +102,7 @@ docker run -d --name rustdesk-api -p 21114:21114 \
 docker compose up -d
 ```
 
-> 镜像默认来自上游 `lejianwen/rustdesk-api`。如需使用本仓库的加固版本，先执行 `./build.sh` 生成 `release/`，再用根目录 `Dockerfile` 自行构建镜像。
+> 镜像默认来自阿里云容器镜像服务 `registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-api`。如需使用本仓库自建的版本，先执行 `./build.sh` 生成 `release/`，再用根目录 `Dockerfile` 自行构建镜像。
 
 ### 方式二：下载 Release
 
@@ -141,11 +141,48 @@ go install github.com/swaggo/swag/cmd/swag@latest
 # Windows
 build.bat
 
-# 或直接运行
+# 或直接运行（开发调试）
 go run cmd/apimain.go
 ```
 
 `build.sh` / `build.bat` 会把二进制、`resources`、`docs`、`conf` 一并输出到 `release/` 目录。
+
+#### 编译后运行
+
+`release/` 是自包含的运行目录，配置中的 `gin.resources-path`、日志 `logger.path`、SQLite 数据库 `./data/rustdeskapi.db` 等均为相对当前工作目录的路径，**请先进入 `release/` 再启动**：
+
+```bash
+cd release
+
+# Linux
+./apimain
+# Windows
+apimain.exe
+```
+
+启动后在浏览器访问（默认监听 `0.0.0.0:21114`）：
+
+- 管理后台：`http://<服务器IP>:21114/_admin/`
+- Web Client：`http://<服务器IP>:21114/webclient/`
+- PC 端 API 地址：`http://<服务器IP>:21114`
+
+首次启动会在控制台输出随机生成的管理员密码（见[首次登录](#首次登录)），并自动创建 `data/rustdeskapi.db`、`data/jwt.key` 与 `runtime/log.txt`。
+
+常用启动方式：
+
+```bash
+# 指定配置文件（绝对路径）
+./apimain -c /opt/rustdesk-api/conf/config.yaml
+
+# 通过环境变量覆盖配置（前缀 RUSTDESK_API_，配置路径的 . 与 - 转为 _ 并大写）
+RUSTDESK_API_RUSTDESK_ID_SERVER=192.168.1.66:21116 \
+RUSTDESK_API_RUSTDESK_RELAY_SERVER=192.168.1.66:21117 \
+RUSTDESK_API_RUSTDESK_API_SERVER=http://192.168.1.66:21114 \
+RUSTDESK_API_RUSTDESK_KEY=<key> \
+./apimain
+```
+
+> 提示：如果不在 `release/` 目录下运行，需用 `-c` 指定配置文件绝对路径，并通过 `RUSTDESK_API_GIN_RESOURCES_PATH` 指定 `resources` 绝对路径，否则会找不到静态资源、模板与 i18n 文件。后台常驻可用仓库内的 `systemd/rustdesk-api.service`。
 
 ### 首次登录
 
@@ -172,7 +209,7 @@ Admin Password Is: xxxxxxxxxxxxxxxx
 ```yaml
 services:
   rustdesk:
-    image: lejianwen/rustdesk-server-s6:latest
+    image: registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-server-s6:latest
     ports:
       - 21114:21114
       - 21115:21115

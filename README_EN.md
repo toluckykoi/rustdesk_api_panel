@@ -93,7 +93,7 @@ docker run -d --name rustdesk-api -p 21114:21114 \
   -e RUSTDESK_API_RUSTDESK_RELAY_SERVER=192.168.1.66:21117 \
   -e RUSTDESK_API_RUSTDESK_API_SERVER=http://192.168.1.66:21114 \
   -e RUSTDESK_API_RUSTDESK_KEY=<key> \
-  lejianwen/rustdesk-api
+  registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-api:latest
 ```
 
 Or use the bundled `docker-compose.yaml`:
@@ -102,7 +102,7 @@ Or use the bundled `docker-compose.yaml`:
 docker compose up -d
 ```
 
-> The image above is the upstream `lejianwen/rustdesk-api`. To run this repository's hardened build, run `./build.sh` to produce `release/`, then build an image with the root `Dockerfile`.
+> The image above is hosted on Aliyun Container Registry (`registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-api`). To run this repository's hardened build, run `./build.sh` to produce `release/`, then build an image with the root `Dockerfile`.
 
 ### Option 2: Release binary
 
@@ -141,11 +141,48 @@ Build and run:
 # Windows
 build.bat
 
-# Or run directly
+# Or run directly (for development)
 go run cmd/apimain.go
 ```
 
 `build.sh` / `build.bat` place the binary together with `resources`, `docs` and `conf` into `release/`.
+
+#### Run the built binary
+
+`release/` is a self-contained run directory. Paths in the config (`gin.resources-path`, `logger.path`) and the SQLite database (`./data/rustdeskapi.db`) are resolved relative to the current working directory, so **enter `release/` before starting**:
+
+```bash
+cd release
+
+# Linux
+./apimain
+# Windows
+apimain.exe
+```
+
+Then open (listens on `0.0.0.0:21114` by default):
+
+- Admin panel: `http://<server-ip>:21114/_admin/`
+- Web Client: `http://<server-ip>:21114/webclient/`
+- PC API endpoint: `http://<server-ip>:21114`
+
+On first start the random admin password is printed to the console (see [First login](#first-login)), and `data/rustdeskapi.db`, `data/jwt.key` and `runtime/log.txt` are created automatically.
+
+Common ways to start it:
+
+```bash
+# Use a specific config file (absolute path)
+./apimain -c /opt/rustdesk-api/conf/config.yaml
+
+# Override config via environment variables (prefix RUSTDESK_API_, dots and dashes -> underscores, upper-case)
+RUSTDESK_API_RUSTDESK_ID_SERVER=192.168.1.66:21116 \
+RUSTDESK_API_RUSTDESK_RELAY_SERVER=192.168.1.66:21117 \
+RUSTDESK_API_RUSTDESK_API_SERVER=http://192.168.1.66:21114 \
+RUSTDESK_API_RUSTDESK_KEY=<key> \
+./apimain
+```
+
+> Note: When running outside `release/`, pass the config file with `-c` (absolute path) and point `RUSTDESK_API_GIN_RESOURCES_PATH` at the absolute `resources` path, otherwise static assets, templates and i18n files will not be found. For a background service, use the bundled `systemd/rustdesk-api.service`.
 
 ### First login
 
@@ -170,7 +207,7 @@ We recommend [lejianwen/rustdesk-server](https://github.com/lejianwen/rustdesk-s
 ```yaml
 services:
   rustdesk:
-    image: lejianwen/rustdesk-server-s6:latest
+    image: registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-server-s6:latest
     ports:
       - 21114:21114
       - 21115:21115

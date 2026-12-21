@@ -37,7 +37,7 @@ docker run -d --name rustdesk-api -p 21114:21114 \
   -e RUSTDESK_API_RUSTDESK_RELAY_SERVER=192.168.1.66:21117 \
   -e RUSTDESK_API_RUSTDESK_API_SERVER=http://192.168.1.66:21114 \
   -e RUSTDESK_API_RUSTDESK_KEY=<key> \
-  lejianwen/rustdesk-api
+  registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-api:latest
 ```
 
 Binary / systemd / deb deployments are also supported — see the [README](./README_EN.md) for details.

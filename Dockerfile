@@ -1,4 +1,4 @@
-FROM alpine
+FROM registry.cn-hangzhou.aliyuncs.com/alidock_svc/alpine:latest
 
 ARG BUILDARCH
 WORKDIR /app

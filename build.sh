@@ -23,8 +23,10 @@ if [ -f "resources/rustdesk_api_web/package.json" ]; then
     echo "[1/3] Building frontend..."
     (
         cd resources/rustdesk_api_web || exit 1
-        if [ ! -d "node_modules" ]; then
+        NODE_PLATFORM="$(node -p 'process.platform + "-" + process.arch')"
+        if [ ! -d "node_modules" ] || ! ls -d node_modules/@rollup/rollup-${NODE_PLATFORM}* >/dev/null 2>&1; then
             echo "Installing frontend dependencies..."
+            rm -rf node_modules
             npm install --registry=https://registry.npmmirror.com
         fi
         npm run build

@@ -1,6 +1,6 @@
 services:
   rustdesk-api:
-    image: lejianwen/rustdesk-api
+    image: registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-api:latest
     container_name: rustdesk-api
     environment:
       - TZ=Asia/Shanghai
