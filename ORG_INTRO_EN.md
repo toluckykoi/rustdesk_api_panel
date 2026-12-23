@@ -30,7 +30,7 @@ This project is a derivative of [lejianwen/rustdesk-api](https://github.com/leji
 
 ```bash
 docker run -d --name rustdesk-api -p 21114:21114 \
-  -v /data/rustdesk/api:/app/data \
+  -v $PWD/rustdesk_api/data:/app/data \
   -e TZ=Asia/Shanghai \
   -e RUSTDESK_API_LANG=en \
   -e RUSTDESK_API_RUSTDESK_ID_SERVER=192.168.1.66:21116 \

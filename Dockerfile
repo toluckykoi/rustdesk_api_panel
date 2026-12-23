@@ -10,7 +10,6 @@ COPY ./${BUILDARCH}/release /app/
 RUN chown -R app:app /app
 VOLUME /app/data
 
+ENV RUSTDESK_API_RUN_USER=app
 EXPOSE 21114
-# 以非 root 用户运行
-USER app
 CMD ["./apimain"]

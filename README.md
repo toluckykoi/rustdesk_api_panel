@@ -86,7 +86,7 @@
 
 ```bash
 docker run -d --name rustdesk-api -p 21114:21114 \
-  -v /data/rustdesk/api:/app/data \
+  -v $PWD/rustdesk_api/data:/app/data \
   -e TZ=Asia/Shanghai \
   -e RUSTDESK_API_LANG=zh-CN \
   -e RUSTDESK_API_RUSTDESK_ID_SERVER=192.168.1.66:21116 \
@@ -103,6 +103,12 @@ docker compose up -d
 ```
 
 > 镜像默认来自阿里云容器镜像服务 `registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-api`。如需使用本仓库自建的版本，先执行 `./build.sh` 生成 `release/`，再用根目录 `Dockerfile` 自行构建镜像。
+
+启动后通过日志查看首次生成的管理员密码：
+
+```bash
+docker logs rustdesk-api | grep "Admin Password"
+```
 
 ### 方式二：下载 Release
 
@@ -230,7 +236,7 @@ services:
       - RUSTDESK_API_JWT_KEY=<jwt key>
     volumes:
       - /data/rustdesk/server:/data
-      - /data/rustdesk/api:/app/data
+      - $PWD/rustdesk_api/data:/app/data
     restart: unless-stopped
 ```
 

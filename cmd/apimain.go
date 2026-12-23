@@ -154,6 +154,10 @@ func init() {
 	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd)
 }
 func main() {
+	if err := utils.PreparePrivileges(); err != nil {
+		fmt.Fprintln(os.Stderr, "prepare runtime privileges failed:", err)
+		os.Exit(1)
+	}
 	if err := rootCmd.Execute(); err != nil {
 		global.Logger.Error(err)
 		os.Exit(1)

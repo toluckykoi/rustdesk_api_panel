@@ -86,7 +86,7 @@ This repository adds security hardening and RustDesk 1.5.x audit endpoints on to
 
 ```bash
 docker run -d --name rustdesk-api -p 21114:21114 \
-  -v /data/rustdesk/api:/app/data \
+  -v $PWD/rustdesk_api/data:/app/data \
   -e TZ=Asia/Shanghai \
   -e RUSTDESK_API_LANG=en \
   -e RUSTDESK_API_RUSTDESK_ID_SERVER=192.168.1.66:21116 \
@@ -103,6 +103,12 @@ docker compose up -d
 ```
 
 > The image above is hosted on Aliyun Container Registry (`registry.cn-hangzhou.aliyuncs.com/alidock_svc/rustdesk-api`). To run this repository's hardened build, run `./build.sh` to produce `release/`, then build an image with the root `Dockerfile`.
+
+After startup, check the initial admin password in the container logs:
+
+```bash
+docker logs rustdesk-api | grep "Admin Password"
+```
 
 ### Option 2: Release binary
 
@@ -228,7 +234,7 @@ services:
       - RUSTDESK_API_JWT_KEY=<jwt key>
     volumes:
       - /data/rustdesk/server:/data
-      - /data/rustdesk/api:/app/data
+      - $PWD/rustdesk_api/data:/app/data
     restart: unless-stopped
 ```
 
