@@ -1,0 +1,250 @@
+#!/bin/bash
+#
+# RustDesk API 管理面板 - fnOS 生命周期脚本
+#
+# fnOS 提供的环境变量:
+#   TRIM_APPDEST  已安装的应用根目录（真机为 /vol1/@appcenter/<app>，只读）
+#                 包内 apimain/conf/resources 位于 ${TRIM_APPDEST}/target
+#                 为兼容旧语义，若 ${TRIM_APPDEST}/apimain 已存在则直接使用该目录
+#   TRIM_PKGETC   应用配置目录（保存用户配置，升级保留）
+#   TRIM_PKGVAR   运行时数据目录（SQLite、日志，升级保留）
+#   TRIM_SERVICE_PORT 服务端口，默认 21114
+#
+# 数据目录与相对路径约定:
+#   cwd 固定为 TRIM_PKGVAR，所以 apimain 内置的相对路径
+#     ./data/rustdeskapi.db、./data/jwt.key -> 落在 TRIM_PKGVAR/data
+#   其余配置项通过 RUSTDESK_API_* 环境变量指向 TRIM_APPDEST，
+#   避免写入包内 target 目录（升级会被覆盖）。
+
+# 日志包含初始化输出（首次启动会打印初始管理员密码），限制新建文件权限为仅属主可读写
+umask 077
+
+APP_NAME="rustdesk-api-panel"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# fnOS 真机 TRIM_APPDEST 是应用根目录（包内为 app/），target/ 在其下。
+# 优先使用 ${TRIM_APPDEST}/target；若该目录下没有内容而根目录直接有 apimain（旧布局），则回退到根目录。
+if [ -z "${TRIM_APPDEST}" ]; then
+    APP_DIR="${SCRIPT_DIR}/../app/target"
+elif [ -e "${TRIM_APPDEST}/target/apimain" ] || [ -d "${TRIM_APPDEST}/target/conf" ]; then
+    APP_DIR="${TRIM_APPDEST}/target"
+elif [ -e "${TRIM_APPDEST}/apimain" ] || [ -d "${TRIM_APPDEST}/conf" ]; then
+    APP_DIR="${TRIM_APPDEST}"
+else
+    APP_DIR="${TRIM_APPDEST}/target"
+fi
+ETC_DIR="${TRIM_PKGETC:-${SCRIPT_DIR}/../etc}"
+VAR_DIR="${TRIM_PKGVAR:-${SCRIPT_DIR}/../var}"
+
+PORT="${TRIM_SERVICE_PORT:-21114}"
+CONFIG_FILE="${ETC_DIR}/config.yaml"
+PID_FILE="${VAR_DIR}/app.pid"
+APP_LOG="${VAR_DIR}/logs/rustdesk-api.log"
+LAUNCH_LOG="${VAR_DIR}/logs/service.log"
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LAUNCH_LOG}"
+}
+
+ensure_dirs() {
+    mkdir -p "${VAR_DIR}/data" "${VAR_DIR}/runtime" "${VAR_DIR}/logs" 2>/dev/null
+    mkdir -p "${ETC_DIR}" 2>/dev/null
+}
+
+# 首次启动把包内默认配置复制到 TRIM_PKGETC；已存在则不覆盖（保留用户修改）
+ensure_config() {
+    if [ ! -f "${CONFIG_FILE}" ]; then
+        if [ ! -f "${APP_DIR}/conf/config.yaml" ]; then
+            log_msg "default config not found: ${APP_DIR}/conf/config.yaml"
+            return 1
+        fi
+        cp "${APP_DIR}/conf/config.yaml" "${CONFIG_FILE}" || {
+            log_msg "copy default config failed"
+            return 1
+        }
+        log_msg "default config copied to ${CONFIG_FILE}"
+    fi
+    return 0
+}
+
+check_process() {
+    local pid=$1
+    [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null
+}
+
+is_app_pid() {
+    local pid=$1
+    [ -n "${pid}" ] || return 1
+    [ -r "/proc/${pid}/cmdline" ] || return 1
+    tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "apimain"
+}
+
+find_pid_by_port() {
+    local pid=""
+    if command -v ss >/dev/null 2>&1; then
+        pid=$(ss -H -ltnp 2>/dev/null | awk -v p=":${PORT}" '$4 ~ p"$" {print $0}' \
+            | grep -o 'pid=[0-9]*' | head -n 1 | cut -d= -f2)
+    fi
+    if [ -z "${pid}" ]; then
+        pid=$(pgrep -f "${APP_DIR}/apimain" 2>/dev/null | head -n 1)
+    fi
+    echo "${pid}"
+}
+
+port_listening() {
+    if command -v ss >/dev/null 2>&1; then
+        ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]${PORT}$"
+    else
+        (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") >/dev/null 2>&1
+    fi
+}
+
+start_process() {
+    ensure_dirs
+    if status; then
+        return 0
+    fi
+    if ! ensure_config; then
+        return 1
+    fi
+
+    # 程序内 http/router/api.go 硬编码了 "resources/templates/*" 相对路径；
+    # 在数据目录建软链接，避免把 cwd 切到只读的包目录，也不把数据写进 target。
+    if [ -L "${VAR_DIR}/resources" ] || [ ! -e "${VAR_DIR}/resources" ]; then
+        ln -sfn "${APP_DIR}/resources" "${VAR_DIR}/resources"
+    else
+        log_msg "error: ${VAR_DIR}/resources exists and is not a symlink; remove or rename it, then retry"
+        echo "error: ${VAR_DIR}/resources exists and is not a symlink" >&2
+        return 1
+    fi
+
+    # 数据、日志路径通过环境变量覆盖，避免依赖 cwd 下的相对资源路径
+    : "${RUSTDESK_API_GIN_RESOURCES_PATH:=${APP_DIR}/resources}"
+    : "${RUSTDESK_API_ADMIN_HELLO_FILE:=${APP_DIR}/conf/admin/hello.html}"
+    : "${RUSTDESK_API_LOGGER_PATH:=${APP_LOG}}"
+    : "${RUSTDESK_API_GIN_API_ADDR:=0.0.0.0:${PORT}}"
+    export RUSTDESK_API_GIN_RESOURCES_PATH RUSTDESK_API_ADMIN_HELLO_FILE \
+        RUSTDESK_API_LOGGER_PATH RUSTDESK_API_GIN_API_ADDR
+
+    if [ ! -x "${APP_DIR}/apimain" ]; then
+        log_msg "apimain not found or not executable: ${APP_DIR}/apimain"
+        return 1
+    fi
+
+    log_msg "starting ${APP_NAME}, port=${PORT}, cwd=${VAR_DIR}"
+    local pid=""
+    cd "${VAR_DIR}" || return 1
+    # 首次启动时 apimain 会向 stdout 打印 "Admin Password Is: <明文>"；
+    # 用 sed 在落盘前脱敏（umask 077 同时保证日志 600），避免同组用户读到初始密码。
+    if command -v sed >/dev/null 2>&1; then
+        "${APP_DIR}/apimain" -c "${CONFIG_FILE}" \
+            > >(sed -u 's/\(Admin Password Is:[[:space:]]*\).*/\1[REDACTED]/' >> "${LAUNCH_LOG}") 2>&1 &
+    else
+        "${APP_DIR}/apimain" -c "${CONFIG_FILE}" >> "${LAUNCH_LOG}" 2>&1 &
+    fi
+    pid=$!
+    cd "${SCRIPT_DIR}" >/dev/null 2>&1 || true
+    printf "%s" "${pid}" > "${PID_FILE}"
+
+    local waited=0
+    while [ "${waited}" -lt 15 ]; do
+        if ! check_process "${pid}"; then
+            rm -f "${PID_FILE}"
+            log_msg "start failed: process exited after ${waited}s, see ${LAUNCH_LOG}"
+            return 1
+        fi
+        if port_listening; then
+            log_msg "started, pid=${pid}, port=${PORT} listening"
+            return 0
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    log_msg "start failed: port ${PORT} not listening after 15s, stopping pid=${pid}"
+    kill -TERM "${pid}" 2>/dev/null
+    sleep 1
+    if check_process "${pid}"; then
+        kill -KILL "${pid}" 2>/dev/null
+        sleep 1
+    fi
+    rm -f "${PID_FILE}"
+    return 1
+}
+
+stop_process() {
+    ensure_dirs
+    local pid=""
+    if [ -r "${PID_FILE}" ]; then
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        if ! is_app_pid "${pid}"; then
+            pid=""
+        fi
+    fi
+    if [ -z "${pid}" ]; then
+        pid=$(find_pid_by_port)
+        if ! is_app_pid "${pid}"; then
+            pid=""
+        fi
+    fi
+
+    if [ -z "${pid}" ]; then
+        rm -f "${PID_FILE}"
+        log_msg "not running"
+        return 0
+    fi
+
+    log_msg "stopping pid=${pid}"
+    kill -TERM "${pid}" >> "${LAUNCH_LOG}" 2>&1
+
+    local count=0
+    while check_process "${pid}" && [ ${count} -lt 10 ]; do
+        sleep 1
+        count=$((count + 1))
+    done
+    if check_process "${pid}"; then
+        log_msg "process not exited after 10s, send KILL to pid=${pid}"
+        kill -KILL "${pid}" 2>/dev/null
+        sleep 1
+    fi
+    rm -f "${PID_FILE}"
+    log_msg "stopped"
+    return 0
+}
+
+status() {
+    local pid=""
+    if [ -r "${PID_FILE}" ]; then
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        if check_process "${pid}" && is_app_pid "${pid}"; then
+            return 0
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    # PID 文件丢失时，按端口回查属于本应用的进程
+    pid=$(find_pid_by_port)
+    if is_app_pid "${pid}"; then
+        return 0
+    fi
+    return 1
+}
+
+case "$1" in
+start)
+    start_process
+    exit $?
+    ;;
+stop)
+    stop_process
+    exit $?
+    ;;
+status)
+    if status; then
+        exit 0
+    fi
+    exit 3
+    ;;
+*)
+    echo "Usage: $0 {start|stop|status}" >&2
+    exit 1
+    ;;
+esac

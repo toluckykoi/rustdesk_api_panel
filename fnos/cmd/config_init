@@ -1,0 +1,4 @@
+#!/bin/bash
+
+# fnOS lifecycle hook: config_init
+exit 0
