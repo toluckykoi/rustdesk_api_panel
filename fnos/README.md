@@ -58,6 +58,10 @@ scripts/build-fnos.sh --arch arm --version 1.0.0 --apimain /path/to/apimain --no
 - `RUSTDESK_API_ADMIN_HELLO_FILE=$TRIM_APPDEST/target/conf/admin/hello.html`
 - `RUSTDESK_API_LOGGER_PATH=$TRIM_PKGVAR/logs/rustdesk-api.log`
 - `RUSTDESK_API_GIN_API_ADDR=0.0.0.0:$TRIM_SERVICE_PORT`
+- `RUSTDESK_API_ALLOW_IFRAME=1`（仅 fnOS 脚本设置）：允许 fnOS 桌面以 iframe 嵌入页面，
+  服务端会移除 `X-Frame-Options: DENY` 并返回 `Content-Security-Policy: frame-ancestors *`；
+  可通过 `RUSTDESK_API_IFRAME_ANCESTORS` 收紧允许的来源（如 `'self' http://<fnOS 地址>:5666`）。
+  未设置该变量时默认保持 `X-Frame-Options: DENY`。
 
 另外 `http/router/api.go` 里 `resources/templates/*` 是硬编码相对路径（`RUSTDESK_API_GIN_RESOURCES_PATH` 管不到），
 启动脚本会在 `$TRIM_PKGVAR` 下建立 `resources -> $TRIM_APPDEST/target/resources` 软链接来解析，
