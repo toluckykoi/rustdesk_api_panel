@@ -477,6 +477,11 @@ func Migrate(version uint) {
 		// 生成随机密码
 		// 安全: 初始密码仅输出到 stdout, 绝不写入持久化日志文件
 		pwd := utils.RandomString(16)
+		// fnOS 包固定初始密码用: 设置 RUSTDESK_API_INIT_ADMIN_PASSWORD 时优先使用该值,
+		// 未设置或为空时保持随机密码。
+		if initPwd := os.Getenv("RUSTDESK_API_INIT_ADMIN_PASSWORD"); initPwd != "" {
+			pwd = initPwd
+		}
 		fmt.Println("Admin Password Is: ", pwd)
 		var err error
 		admin.Password, err = utils.EncryptPassword(pwd)

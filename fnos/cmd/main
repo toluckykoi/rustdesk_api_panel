@@ -21,6 +21,10 @@ umask 077
 
 APP_NAME="rustdesk-api-panel"
 
+# 固定初始管理员密码（与 manifest 应用介绍保持一致，仅首次初始化 admin 时生效）
+# 用户首次登录后应自行修改；如需常规随机密码部署，可删除本行。
+export RUSTDESK_API_INIT_ADMIN_PASSWORD='{{SECRET_lkmvqdmi}}'
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # fnOS 真机 TRIM_APPDEST 是应用根目录（包内为 app/），target/ 在其下。
 # 优先使用 ${TRIM_APPDEST}/target；若该目录下没有内容而根目录直接有 apimain（旧布局），则回退到根目录。
@@ -135,13 +139,8 @@ start_process() {
     local pid=""
     cd "${VAR_DIR}" || return 1
     # 首次启动时 apimain 会向 stdout 打印 "Admin Password Is: <明文>"；
-    # 用 sed 在落盘前脱敏（umask 077 同时保证日志 600），避免同组用户读到初始密码。
-    if command -v sed >/dev/null 2>&1; then
-        "${APP_DIR}/apimain" -c "${CONFIG_FILE}" \
-            > >(sed -u 's/\(Admin Password Is:[[:space:]]*\).*/\1[REDACTED]/' >> "${LAUNCH_LOG}") 2>&1 &
-    else
-        "${APP_DIR}/apimain" -c "${CONFIG_FILE}" >> "${LAUNCH_LOG}" 2>&1 &
-    fi
+    # 初始密码需输出供用户阅读，不脱敏；umask 077 仍保证日志仅属主可读（600）。
+    "${APP_DIR}/apimain" -c "${CONFIG_FILE}" >> "${LAUNCH_LOG}" 2>&1 &
     pid=$!
     cd "${SCRIPT_DIR}" >/dev/null 2>&1 || true
     printf "%s" "${pid}" > "${PID_FILE}"

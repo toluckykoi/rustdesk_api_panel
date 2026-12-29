@@ -65,7 +65,7 @@ scripts/build-fnos.sh --arch arm --version 1.0.0 --apimain /path/to/apimain --no
 
 > 兼容说明：若 `TRIM_APPDEST` 直接指向包含 `apimain` 的目录（旧语义），脚本会回退使用该目录。
 > 首次启动日志写入 `$TRIM_PKGVAR/logs/service.log`（启动时 `umask 077`，日志仅属主可读），
-> 且 `Admin Password Is:` 行的密码已脱敏为 `[REDACTED]`。
+> 其中 `Admin Password Is:` 行包含初始管理员密码明文，供首次安装后查看（不脱敏）。
 
 ## 未做 / 后续
 
