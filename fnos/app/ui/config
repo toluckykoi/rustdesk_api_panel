@@ -8,15 +8,6 @@
             "port": "21114",
             "url": "/_admin/",
             "allUsers": true
-        },
-        "rustdesk-api-panel.webclient": {
-            "title": "RustDesk 网页客户端",
-            "icon": "images/icon_{0}.png",
-            "type": "iframe",
-            "protocol": "http",
-            "port": "21114",
-            "url": "/",
-            "allUsers": true
         }
     }
 }
