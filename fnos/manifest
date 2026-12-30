@@ -1,7 +1,7 @@
 appname               = rustdesk-api-panel
-version               = 1.0.5
+version               = 1.0.6
 display_name          = RustDesk API 管理面板
-desc                  = RustDesk API 管理面板，提供 Web 管理后台与 RustDesk Web Client；内置 SQLite，数据保存在应用数据目录。 默认管理员账号 admin，初始密码 {{SECRET_lkmvqdmi}}（首次登录后建议修改）。
+desc                  = RustDesk API 管理面板，提供 Web 管理后台与 RustDesk Web Client；内置 SQLite，数据保存在应用数据目录。 默认管理员账号 admin，初始密码 admin123（首次登录后建议修改）。
 platform              = x86
 source                = thirdparty
 maintainer            = luckykoi
@@ -12,4 +12,4 @@ desktop_applaunchname = rustdesk-api-panel.main
 service_port          = 21114
 checkport             = true
 ctl_stop              = true
-changelog             = 适配飞牛 fnOS Native 模板，支持 x86 与 arm 架构，新增应用生命周期脚本与数据目录适配；修复 fnOS 桌面以 iframe 打开被拒绝的问题；改用新版管理后台 UI。初始密码改回约定值（19 位）；去掉多余网页客户端桌面入口。
+changelog             = 适配飞牛 fnOS Native 模板，支持 x86 与 arm 架构，新增应用生命周期脚本与数据目录适配；修复 fnOS 桌面以 iframe 打开被拒绝的问题；改用新版管理后台 UI。初始密码改回约定值（19 位）；去掉多余网页客户端桌面入口；初始密码同步为约定的 8 位默认密码（仅 fnOS 生效，首次登录后建议修改）。
