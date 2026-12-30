@@ -1,0 +1,1 @@
+import{I as a}from"../entry/index-CCGZr7vZ.js";import{b as e}from"./_@vue-iPUihcF2.js";function c(){const s=e([]);return{allUsers:s,getAllUsers:async()=>{const t=await a({page_size:9999}).catch(r=>!1);t&&(s.value=t.data.list)}}}export{c as l};

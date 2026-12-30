@@ -1,0 +1,1 @@
+import{P as r}from"../entry/index-CCGZr7vZ.js";function s(e){return r({url:"/server/list",params:e})}function u(e){return r({url:"/server/create",method:"post",data:e})}function o(e){return r({url:"/server/update",method:"post",data:e})}function n(e){return r({url:"/server/delete",method:"post",data:e})}export{u as c,s as l,n as r,o as u};

@@ -204,16 +204,24 @@ fi
 verify_apimain_arch "${APIMAIN}" "${FNOS_PLATFORM}" || exit 1
 
 # ---------- 2. 准备前端管理后台静态资源 ----------
-if [ ! -f resources/admin/index.html ]; then
-    if [ -f resources/rustdesk_api_web/package.json ]; then
-        echo "[2/4] Building admin frontend..."
-        (
-            cd resources/rustdesk_api_web
-            npm install --registry=https://registry.npmmirror.com
-            npm run build
-        )
+# 优先使用 rustdesk_api_web 子模块的构建产物（已存在 dist 直接同步，否则尝试构建），
+# 仅在子模块不可用/构建失败时回退到仓库内的 resources/admin 预构建。
+WEB_DIR="resources/rustdesk_api_web"
+if [ -f "${WEB_DIR}/package.json" ]; then
+    if [ ! -f "${WEB_DIR}/dist/index.html" ]; then
+        echo "[2/4] Building admin frontend from submodule..."
+        if ! (
+            cd "${WEB_DIR}"
+            npm ci --no-audit --no-fund --registry=https://registry.npmmirror.com
+            NODE_ENV=production npm run build
+        ); then
+            echo "[warn] submodule frontend build failed; falling back to existing resources/admin" >&2
+        fi
+    fi
+    if [ -f "${WEB_DIR}/dist/index.html" ]; then
+        echo "[2/4] Using admin frontend from submodule dist..."
         rm -rf resources/admin
-        cp -a resources/rustdesk_api_web/dist resources/admin
+        cp -a "${WEB_DIR}/dist" resources/admin
     fi
 fi
 if [ ! -f resources/admin/index.html ]; then

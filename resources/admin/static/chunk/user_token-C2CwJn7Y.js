@@ -1,0 +1,1 @@
+import{P as t}from"../entry/index-CCGZr7vZ.js";function o(e){return t({url:"/user_token/list",params:e})}function n(e){return t({url:"/user_token/delete",method:"post",data:e})}function s(e){return t({url:"/user_token/batchDelete",method:"post",data:e})}export{s as b,o as l,n as r};

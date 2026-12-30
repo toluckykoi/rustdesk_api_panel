@@ -1,0 +1,1 @@
+import{C as a}from"./__vendor-CfoIk9XD.js";import{E as s,T as e}from"../entry/index-CCGZr7vZ.js";function n(t,r){const o=new a(r.target.toString(),{text:()=>t});o.on("success",()=>{s.success(e("CopySuccess")),o.destroy()}),o.on("error",()=>{s.error(e("CopyFailed")),o.destroy()}),o.onClick(r)}export{n as h};
