@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# RustDesk API 管理面板 - fnOS 生命周期脚本
+# 远程桌面API面板 - fnOS 生命周期脚本
 #
 # fnOS 提供的环境变量:
 #   TRIM_APPDEST  已安装的应用根目录（真机为 /vol1/@appcenter/<app>，只读）
@@ -25,6 +25,9 @@ APP_NAME="rustdesk-api-panel"
 # 开启后服务端改用 CSP frame-ancestors 放行，并移除 X-Frame-Options: DENY。
 # 仅本 fnOS 启动脚本开启；其他部署方式不设置该变量，默认仍为 DENY。
 export RUSTDESK_API_ALLOW_IFRAME=1
+
+# 管理后台顶部 header 与浏览器标签标题（覆盖配置 admin.title；viper 前缀 RUSTDESK_API_ + . 转 _）
+export RUSTDESK_API_ADMIN_TITLE='远程桌面API面板'
 
 # 固定初始管理员密码（与 manifest 应用介绍保持一致，仅首次初始化 admin 时生效）
 # 用户首次登录后应自行修改；如需常规随机密码部署，可删除本行。

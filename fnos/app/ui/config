@@ -1,7 +1,7 @@
 {
     ".url": {
         "rustdesk-api-panel.main": {
-            "title": "RustDesk API 管理面板",
+            "title": "远程桌面API面板",
             "icon": "images/icon_{0}.png",
             "type": "iframe",
             "protocol": "http",

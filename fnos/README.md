@@ -2,6 +2,8 @@
 
 本目录是 rustdesk_api_panel 的 fnOS 应用打包模板（`fnpack` Native 模板，非 Docker）。
 
+> 品牌中立说明：应用商店展示名称为「远程桌面API面板」（manifest 的 `display_name` 与 `app/ui/config` 的 `title`），介绍文案与图标已改为中性素材，管理后台顶部标题由启动脚本覆盖为「远程桌面API面板」；`appname` 包名、`RUSTDESK_API_*` 环境变量与运行文件路径保持不变，仅用于兼容既有安装与升级。前端登录页标题/logo/i18n 文案属上游前端构建产物，未在本次范围。
+
 ## 目录结构
 
 ```
@@ -62,6 +64,7 @@ scripts/build-fnos.sh --arch arm --version 1.0.0 --apimain /path/to/apimain --no
   服务端会移除 `X-Frame-Options: DENY` 并返回 `Content-Security-Policy: frame-ancestors *`；
   可通过 `RUSTDESK_API_IFRAME_ANCESTORS` 收紧允许的来源（如 `'self' http://<fnOS 地址>:5666`）。
   未设置该变量时默认保持 `X-Frame-Options: DENY`。
+- `RUSTDESK_API_ADMIN_TITLE=远程桌面API面板`：覆盖配置 `admin.title`，使后台顶部标题与浏览器标签显示中性名称。
 
 另外 `http/router/api.go` 里 `resources/templates/*` 是硬编码相对路径（`RUSTDESK_API_GIN_RESOURCES_PATH` 管不到），
 启动脚本会在 `$TRIM_PKGVAR` 下建立 `resources -> $TRIM_APPDEST/target/resources` 软链接来解析，
@@ -73,5 +76,5 @@ scripts/build-fnos.sh --arch arm --version 1.0.0 --apimain /path/to/apimain --no
 
 ## 未做 / 后续
 
-- `wizard/install` 安装向导（收集 RustDesk ID/Relay/Key）未实现，当前通过管理后台 `/_admin/` 配置，或由部署方通过 `RUSTDESK_API_*` 环境变量注入。
+- `wizard/install` 安装向导（收集远程协助 ID/Relay/Key）未实现，当前通过管理后台 `/_admin/` 配置，或由部署方通过 `RUSTDESK_API_*` 环境变量注入。
 - `config/resource` 是 fnpack 必需文件，这里写成 `{}`，不声明 `data-share`：数据在 `TRIM_PKGVAR` 即可，避免把 SQLite/JWT 密钥暴露到文件管理器共享目录。
